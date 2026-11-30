@@ -68,6 +68,7 @@ import { decoratePvloop } from './extension-stubs.js';
 import { decorateP01 } from './extension-stubs.js';
 import { decorateLpv } from './extension-stubs.js';
 import { decorateCpap } from './extension-stubs.js';
+import { decorateAsv } from './extension-stubs.js';
 
 // textContentだけで組み立てる。** で囲んだ語は濃いグレーの太字。
 function rich(tag, className, value) {
@@ -395,6 +396,7 @@ export function renderSlide(stage, lecture, index, images = {}, categoryOverride
   decorateP01(content, slide);
   decorateLpv(content, slide);
   decorateCpap(content, slide, images);
+  decorateAsv(content, slide);
   if(slide.wpwOrigin?.kind==='overview')decorateWpwOrigin(content,null,null,slide);
   if (presentationMotion) decoratePresentation(content, slide);
   applyContentFormatting(content, slide);

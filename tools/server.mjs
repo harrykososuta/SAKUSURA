@@ -122,7 +122,7 @@ const openExports = () => {
   const command = { win32: 'explorer.exe', darwin: 'open' }[process.platform] ?? 'xdg-open';
   spawn(command, [join(ROOT, 'exports')], { detached: true, stdio: 'ignore', windowsHide: false }).on('error', () => {}).unref();
 };
-export async function createStudioServer({ port = 4173, checkFfmpeg = false, ttsJobs = createTtsJobs(), renderJobs = createRenderJobs(), openFolder = openExports, libraryStore = createLibraryStore(), reportStore = createHtmlReportStore(), thumbnail = captureThumbnail, deckPdf = exportPdf, lectureWatch = createLectureWatch(), designStore = createDesignStore(), pdfStore = createDesignPdfStore(), pdfDesignStore = designStore.pdfDesignStore ?? createPdfDesignStore({ pdfStore }), designImportStore = createDesignImportStore({ directory: join(designStore.directory ?? join(ROOT, 'designs'), 'imports'), designStore, pdfStore, pdfDesignStore }), categoryDesignStore = createCategoryDesignStore({ directory: designStore.directory ?? join(ROOT, 'designs'), designStore }), getHomeSnapshot = homeSnapshot, getTtsUsage = ttsUsage, homeMarksFile = HOME_MARKS_FILE, codeStamp = serverCodeStamp, restartable = process.env.SAKUSURA_SUPERVISED === '1', exit = code => process.exit(code), shareStore } = {}) {
+export async function createStudioServer({ port = 4173, checkFfmpeg = false, ttsJobs = createTtsJobs(), renderJobs = createRenderJobs(), openFolder = openExports, libraryStore = createLibraryStore(), reportStore = createHtmlReportStore(), thumbnail = captureThumbnail, deckPdf = exportPdf, lectureWatch = createLectureWatch(), designStore = createDesignStore(), pdfStore = createDesignPdfStore(), pdfDesignStore = designStore.pdfDesignStore ?? createPdfDesignStore({ pdfStore }), designImportStore = createDesignImportStore({ directory: join(designStore.directory ?? join(ROOT, 'designs'), 'imports'), designStore, pdfStore, pdfDesignStore }), categoryDesignStore = createCategoryDesignStore({ directory: designStore.directory ?? join(ROOT, 'designs'), designStore }), getHomeSnapshot = homeSnapshot, getTtsUsage = ttsUsage, homeMarksFile = HOME_MARKS_FILE, codeStamp = serverCodeStamp, restartable = process.env.SAKUSURA_SUPERVISED === '1', exit = code => process.exit(code), shareStore, designAssetsDir = join(ROOT, 'designs', 'assets') } = {}) {
   let capturing = false; // サムネイルの撮影はブラウザを起動するので同時に1つだけ。
   let printing = false; // PDFの作成も同じくブラウザを起動するので同時に1つだけ。
   const config = await loadTtsConfig();
@@ -471,9 +471,12 @@ export async function createStudioServer({ port = 4173, checkFfmpeg = false, tts
       }
       const designAsset = url.pathname.match(/^\/design-assets\/([a-z0-9][a-z0-9_-]{0,63})\/([a-zA-Z0-9][a-zA-Z0-9_-]*)\.(png|jpg|webp|svg)$/);
       if (designAsset) {
-        const data = await readFile(join(ROOT, 'designs', 'assets', designAsset[1], `${designAsset[2]}.${designAsset[3]}`));
+        const data = await readFile(join(designAssetsDir, designAsset[1], `${designAsset[2]}.${designAsset[3]}`));
         const mime = { png: 'image/png', jpg: 'image/jpeg', webp: 'image/webp', svg: 'image/svg+xml' }[designAsset[3]];
-        response.writeHead(200, { 'Content-Type': mime, 'Content-Length': data.length, 'Cache-Control': 'no-cache' });
+        // SVG を直接開いても中の <script> がスタジオと同じ origin で動かないようにする（CSS の背景や <img> での表示は変わらない）。
+        const headers = { 'Content-Type': mime, 'Content-Length': data.length, 'Cache-Control': 'no-cache', 'X-Content-Type-Options': 'nosniff' };
+        if (designAsset[3] === 'svg') headers['Content-Security-Policy'] = "default-src 'none'; style-src 'unsafe-inline'; img-src data:; sandbox";
+        response.writeHead(200, headers);
         response.end(request.method === 'HEAD' ? undefined : data); return;
       }
       const audio = url.pathname.match(/^\/audio\/([a-z0-9][a-z0-9_-]{0,63})\/([a-zA-Z0-9][a-zA-Z0-9_-]*)\.wav$/);

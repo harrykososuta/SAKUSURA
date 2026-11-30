@@ -145,3 +145,24 @@ test('ごみ箱の講義は選択・表示・生成・保存から除外し、�
     assert.equal((await(await fetch(base+'/api/lectures')).json()).length,1);
   }finally{await new Promise(resolve=>server.close(resolve));}
 }));
+
+test('受け取ったカテゴリ未設定の講義を「整理」でほかのカテゴリ・フォルダーへ移し、受け取り箱から外す',async()=>{
+  const root = await mkdtemp(join(tmpdir(),'sakusura-library-test-'));
+  try {
+    const list=[{ name:'shared-test',title:'受け取り講義',category:'other',slides:12,updatedAt:1,share:{inbox:true} },...structuredClone(lectures)];
+    const changed=[],left=[];
+    const store=createLibraryStore({directory:root,getCategories,getLectures:async()=>structuredClone(list),setCategory:async(name,category)=>{changed.push([name,category]);list.find(item=>item.name===name).category=category;},leaveInbox:async name=>{left.push(name);}});
+    let view=await store.change({revision:(await store.snapshot()).revision,op:'create',category:'cat-a',name:'受け取り',parentId:null});
+    const folder=view.createdId;
+    await assert.rejects(store.change({revision:view.revision,op:'assign',lectures:['shared-test'],folderId:folder}),/同じカテゴリ/);
+    await assert.rejects(store.change({revision:view.revision,op:'assign',lectures:['shared-test'],folderId:folder,category:'ai'}),/一致しません/);
+    await assert.rejects(store.change({revision:view.revision,op:'assign',lectures:['shared-test'],folderId:null,category:'other'}),/カテゴリを選択/);
+    assert.deepEqual(changed,[]);
+    view=await store.change({revision:view.revision,op:'assign',lectures:['shared-test'],folderId:folder,category:'cat-a'});
+    assert.deepEqual(changed,[['shared-test','cat-a']]);assert.deepEqual(left,['shared-test']);
+    assert.equal(view.lectures.find(item=>item.name==='shared-test').folderId,folder);
+    view=await store.change({revision:view.revision,op:'assign',lectures:['shared-test'],folderId:null,category:'ai'});
+    assert.deepEqual(changed.at(-1),['shared-test','ai']);
+    assert.equal(view.lectures.find(item=>item.name==='shared-test').folderId,null);
+  } finally { await rm(root,{recursive:true,force:true}); }
+});

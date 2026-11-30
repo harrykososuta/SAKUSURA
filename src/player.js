@@ -11,6 +11,7 @@ import { hasPvloop, pvloopAmbient } from './extension-stubs.js';
 import { hasP01, p01Ambient } from './extension-stubs.js';
 import { hasLpv, lpvAmbient } from './extension-stubs.js';
 import { hasCpap, cpapAmbient } from './extension-stubs.js';
+import { hasAsv, asvAmbient } from './extension-stubs.js';
 import { hasPsiliCover, psiliAmbient } from './extension-stubs.js';
 import { initPresentationPointer } from './presentation-pointer.js';
 import { PEN_COLORS, initPresentationTools } from './presentation-tools.js';
@@ -567,7 +568,7 @@ function ambientFlow(now) {
   if (!player || frames || recordedRun) return;
   const slide = player.slide;
   const dialysis = slide.animation?.type !== 'none' && presenting() && !player.active ? slide.hemodialysisCircuit?.kind : null;
-  if (dialysis !== 'workbench' && dialysis !== 'exchange' && !hasVent(slide) && !hasPvloop(slide) && !hasP01(slide) && !hasLpv(slide) && !hasCpap(slide) && !hasPsiliCover(slide) && !hasHdCircuit(slide)) return;
+  if (dialysis !== 'workbench' && dialysis !== 'exchange' && !hasVent(slide) && !hasPvloop(slide) && !hasP01(slide) && !hasLpv(slide) && !hasCpap(slide) && !hasAsv(slide) && !hasPsiliCover(slide) && !hasHdCircuit(slide)) return;
   const content = $('stage').querySelector('#slide-content');
   if (dialysis === 'workbench') ambientHemodialysisWorkbench(content, now / 1000);
   if (dialysis === 'exchange') ambientHemodialysisExchange(content, now / 1000);
@@ -576,6 +577,7 @@ function ambientFlow(now) {
   if (hasP01(slide)) p01Ambient(content, now, player.time, player.state === 'playing');
   if (hasLpv(slide)) lpvAmbient(content, now, player.time, player.state === 'playing');
   if (hasCpap(slide)) cpapAmbient(content, now, player.time, player.state === 'playing');
+  if (hasAsv(slide)) asvAmbient(content, now, player.time, player.state === 'playing');
   if (hasPsiliCover(slide)) psiliAmbient(content, now, player.time, player.state === 'playing');
   if (!hasHdCircuit(slide)) return;
   const seconds = now / 1000;

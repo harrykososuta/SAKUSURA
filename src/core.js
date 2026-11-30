@@ -67,6 +67,7 @@ import { validatePvloop } from './extension-stubs.js';
 import { validateP01 } from './extension-stubs.js';
 import { validateLpv } from './extension-stubs.js';
 import { validateCpap } from './extension-stubs.js';
+import { validateAsv } from './extension-stubs.js';
 
 // Browser / Node 共通。秒数はすべてスライド内の音声再生位置です。
 export const clamp = (value, min, max) => Math.max(min, Math.min(max, value));
@@ -424,6 +425,7 @@ export function validateLecture(lecture) {
     errors.push(...validateP01(slide).map(error=>`${label}: ${error}`));
     errors.push(...validateLpv(slide).map(error=>`${label}: ${error}`));
     errors.push(...validateCpap(slide).map(error=>`${label}: ${error}`));
+    errors.push(...validateAsv(slide).map(error=>`${label}: ${error}`));
     if (slide.layout === 'table') {
       const columns = slide.columns;
       if (!Array.isArray(columns) || columns.length < TABLE_COLUMNS[0] || columns.length > TABLE_COLUMNS[1] || !columns.every(text)) errors.push(`${label}: table の columns は ${TABLE_COLUMNS[0]}〜${TABLE_COLUMNS[1]}列の見出し文字列です`);

@@ -130,3 +130,25 @@ test('再起動の要否は、サーバーが import でたどれるファイル
   assert.ok(files.some(file => file.endsWith('/src/core.js')));
   assert.ok(!files.some(file => file.endsWith('/src/presenter.js')));
 });
+test('/design-assets の SVG はスクリプトが動かない CSP と nosniff を付けて返し、PNG にも nosniff を付ける', async () => {
+  const { mkdtemp, mkdir, writeFile, rm } = await import('node:fs/promises');
+  const { tmpdir } = await import('node:os');
+  const { join } = await import('node:path');
+  const designAssetsDir = await mkdtemp(join(tmpdir(), 'sakusura-design-assets-'));
+  await mkdir(join(designAssetsDir, 'probe'));
+  await writeFile(join(designAssetsDir, 'probe', 'mark.svg'), '<svg xmlns="http://www.w3.org/2000/svg"><script>alert(1)</script></svg>');
+  await writeFile(join(designAssetsDir, 'probe', 'dot.png'), Buffer.from('89504e470d0a1a0a', 'hex'));
+  const server = await createStudioServer({ port: 0, designAssetsDir });
+  const base = `http://127.0.0.1:${server.address().port}`;
+  try {
+    const svg = await fetch(`${base}/design-assets/probe/mark.svg`);
+    assert.equal(svg.status, 200);
+    assert.equal(svg.headers.get('content-type'), 'image/svg+xml');
+    assert.equal(svg.headers.get('x-content-type-options'), 'nosniff');
+    const csp = svg.headers.get('content-security-policy') ?? '';
+    assert.match(csp, /default-src 'none'/); assert.match(csp, /\bsandbox\b/); assert.doesNotMatch(csp, /script-src/);
+    const png = await fetch(`${base}/design-assets/probe/dot.png`);
+    assert.equal(png.status, 200); assert.equal(png.headers.get('x-content-type-options'), 'nosniff');
+    assert.equal(png.headers.get('content-security-policy'), null);
+  } finally { await new Promise(resolve => server.close(resolve)); await rm(designAssetsDir, { recursive: true, force: true }); }
+});

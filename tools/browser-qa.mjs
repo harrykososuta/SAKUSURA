@@ -312,11 +312,17 @@ try {
     phases: [...document.querySelectorAll('#slide-content [data-cpap-trace]')]
       .map(g => Number(g.getAttribute('data-phase')))
   })`;
+  const asvTraceState = `({
+    time: slideStudio.player.time,
+    phases: [...document.querySelectorAll('#slide-content [data-asv-trace]')]
+      .map(g => Number(g.getAttribute('data-phase')))
+  })`;
   let ventPages = 0;
   let pvloopPages = 0;
   let p01Pages = 0;
   let lpvPages = 0;
   let cpapPages = 0;
+  let asvPages = 0;
   for (let index = 0; index < slideCount; index++) {
     await cdp.evaluate(`slideStudio.player.load(${index});slideStudio.player.seek(slideStudio.player.duration - .01)`);
     if (await cdp.evaluate('!!slideStudio.player.slide.vent')) {
@@ -380,6 +386,22 @@ try {
       } else {
         const hasSvg = await cdp.evaluate('!!document.querySelector("#slide-content .cpap-cover-panel svg, #slide-content .cpap-panel-side svg, #slide-content .cpap-panel-wide svg")');
         if (!hasSvg) throw new Error(`スライド${index + 1}: CPAP図解SVGが描画されていません`);
+      }
+      await cdp.evaluate('slideStudio.player.seek(slideStudio.player.duration)');
+    }
+    if (await cdp.evaluate('!!slideStudio.player.slide.asv')) {
+      await cdp.evaluate('slideStudio.player.pause()');
+      const before = await cdp.evaluate(asvTraceState);
+      if (before.phases.length) {
+        await until(async () => {
+          const after = await cdp.evaluate(asvTraceState);
+          return after.time === before.time && after.phases.length === before.phases.length
+            && after.phases.every((p, i) => Math.abs(p - before.phases[i]) > .02);
+        }, `スライド${index + 1}: 一時停止中にASV波形アニメーションが進みません`);
+        asvPages++;
+      } else {
+        const hasSvg = await cdp.evaluate('!!document.querySelector("#slide-content .asv-panel-side svg, #slide-content .asv-panel-wide svg")');
+        if (!hasSvg) throw new Error(`スライド${index + 1}: ASV図解SVGが描画されていません`);
       }
       await cdp.evaluate('slideStudio.player.seek(slideStudio.player.duration)');
     }
@@ -484,6 +506,7 @@ try {
   if (p01Pages) checks.push(`P0.1図解${p01Pages}枚：一時停止中も波形・フローが進む`);
   if (lpvPages) checks.push(`肺保護戦略図解${lpvPages}枚：一時停止中も波形・フローが進む`);
   if (cpapPages) checks.push(`CPAP図解${cpapPages}枚：一時停止中も波形・フローが進む`);
+  if (asvPages) checks.push(`ASV図解${asvPages}枚：一時停止中も波形・フローが進む`);
   // 実際のendedイベントによる自動送り。音声を消費せず末尾へシークする。
   await cdp.evaluate('slideStudio.player.load(0);slideStudio.player.play()');
   await until(() => cdp.evaluate("slideStudio.player.state==='playing'"), '自動送りテストの再生に失敗');

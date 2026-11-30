@@ -452,9 +452,21 @@ function openMove(names,ids=[]) {
   if(ids.length&&!movingCategory){showError('フォルダーは同じカテゴリ内で移動してください。');return;}
   const count=names.length+ids.length;
   $('move-summary').textContent=`選択した${count}件の移動先を選んでください。`;$('move-target').replaceChildren();
-  const root=make('option','',movingCategory?`${categoryInfo(movingCategory).name}のカテゴリ直下`:'各スライドのカテゴリ直下');root.value='';$('move-target').append(root);
-  if(movingCategory)for(const folder of data.folders.filter(item=>item.category===movingCategory&&!ids.some(id=>within(item.id,id))).sort((a,b)=>a.path.localeCompare(b.path,'ja'))){const option=make('option','',folder.path);option.value=folder.id;$('move-target').append(option);}
-  if(count===1)$('move-target').value=lectures[0]?.folderId??folders[0]?.parentId??'';
+  if(ids.length){
+    const root=make('option','',`${categoryInfo(movingCategory).name}のカテゴリ直下`);root.value='';$('move-target').append(root);
+    for(const folder of data.folders.filter(item=>item.category===movingCategory&&!ids.some(id=>within(item.id,id))).sort((a,b)=>a.path.localeCompare(b.path,'ja'))){const option=make('option','',folder.path);option.value=folder.id;$('move-target').append(option);}
+  }else{
+    // スライドだけを移すときは、ほかのカテゴリ（直下・フォルダー）も選べる。カテゴリをまたぐと講義のカテゴリも変わる。
+    if(!movingCategory){const keep=make('option','','各スライドのカテゴリ直下');keep.value='';$('move-target').append(keep);}
+    for(const item of data.categories){
+      if(item.id==='other'&&movingCategory!=='other')continue;
+      const group=make('optgroup');group.label=item.name;
+      const root=make('option','',`${item.name}（カテゴリ直下）`);root.value=`category:${item.id}`;group.append(root);
+      for(const folder of data.folders.filter(f=>f.category===item.id).sort((a,b)=>a.path.localeCompare(b.path,'ja'))){const option=make('option','',`${item.name} / ${folder.path}`);option.value=folder.id;group.append(option);}
+      $('move-target').append(group);
+    }
+  }
+  if(count===1)$('move-target').value=ids.length?folders[0]?.parentId??'':lectures[0]?.folderId??`category:${lectures[0]?.category}`;
   $('move-dialog').querySelector('[data-error]').hidden=true;$('move-dialog').showModal();
 }
 function openDelete(items) {
@@ -575,7 +587,8 @@ if (new URLSearchParams(location.search).get('view') === 'reports') {
   $('move-form').addEventListener('submit',async event=>{
     event.preventDefault(); if (busy) return;
     const count=moving.length+movingFolders.length;
-    const body=movingFolders.length?{op:'move',lectures:moving,folders:movingFolders,category:movingCategory,folderId:$('move-target').value||null}:{op:'assign',lectures:moving,folderId:$('move-target').value||null};
+    const value=$('move-target').value,toCategory=value.startsWith('category:')?value.slice(9):null;
+    const body=movingFolders.length?{op:'move',lectures:moving,folders:movingFolders,category:movingCategory,folderId:value||null}:{op:'assign',lectures:moving,folderId:toCategory||!value?null:value,...(()=>{const cat=toCategory??data.folders.find(f=>f.id===value)?.category??null;return cat&&cat!=='other'?{category:cat}:{};})()};
     if (!await change(body)) return;
     $('move-dialog').close();clearSelection(); render(); $('library-status').textContent=`${count}件を移動しました。`;
   });

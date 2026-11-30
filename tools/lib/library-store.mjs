@@ -25,6 +25,15 @@ export async function leaveShareInbox(name, directory = LECTURES) {
   await writeFile(path, `${JSON.stringify({ ...share, inbox: false }, null, 2)}\n`);
 }
 
+// 「整理」でカテゴリをまたいで移すときは、講義の lecture.json の category を書き換える（HTMLデッキは対象外）。
+export async function setLectureCategory(name, category, directory = LECTURES) {
+  const path = join(directory, slugOf(name), 'lecture.json');
+  let lecture;
+  try { lecture = JSON.parse((await readFile(path, 'utf8')).replace(/^\uFEFF/, '')); } catch { error(422, 'このスライドはカテゴリを変更できません。'); }
+  if (lecture.category === category) return;
+  await writeFile(path, `${JSON.stringify({ ...lecture, category }, null, 2)}\n`);
+}
+
 const error = (status, message) => { throw Object.assign(new Error(message), { status }); };
 // カテゴリの一覧は designs/category-presets.json（デザイン画面で追加・削除できる）。一覧にないカテゴリの講義は「カテゴリ未設定」に入れる。
 const OTHER = { id: 'other', name: 'カテゴリ未設定', color: '#738097' };
@@ -112,7 +121,7 @@ function folderPath(data, folderId) {
   return names.join(' / ');
 }
 
-export function createLibraryStore({ directory = join(ROOT, 'library'), getLectures: loadLectures = listLectures, getCategories = libraryCategories, leaveInbox = leaveShareInbox } = {}) {
+export function createLibraryStore({ directory = join(ROOT, 'library'), getLectures: loadLectures = listLectures, getCategories = libraryCategories, leaveInbox = leaveShareInbox, setCategory = setLectureCategory } = {}) {
   // 一覧にないカテゴリの講義は「カテゴリ未設定」として扱う。
   async function getLectures() {
     const ids = new Set((await getCategories()).map(item => item.id));
@@ -140,7 +149,7 @@ export function createLibraryStore({ directory = join(ROOT, 'library'), getLectu
     const run = queue.catch(() => {}).then(async () => {
       const current = await read();
       if (!body || body.revision !== current.revision) error(409, '別の画面で分類が変更されています。一覧を更新してから、もう一度操作してください。');
-      const data = structuredClone(current.data); let createdId = null, moved = [];
+      const data = structuredClone(current.data); let createdId = null, moved = [], recategorized = [];
       const activeLectures = async () => { const deleted=hiddenNames(data);return (await getLectures()).filter(item=>!deleted.has(item.name)); };
       if (body.op === 'create' || body.op === 'rename') {
         const name = normalizedName(body.name);
@@ -209,16 +218,26 @@ export function createLibraryStore({ directory = join(ROOT, 'library'), getLectu
         const lectures = await activeLectures();
         const target = body.folderId === null ? null : data.folders.find(item => item.id === body.folderId);
         if (body.folderId !== null && !target) error(404, '移動先のフォルダーが見つかりません。');
+        // category を指定すると、そのカテゴリの直下（またはそのカテゴリのフォルダー）へカテゴリごと移す。
+        const requested = body.category ?? null;
+        if (requested !== null && (requested === OTHER.id || !(await getCategories()).some(item => item.id === requested))) error(422, '移動先のカテゴリを選択してください。');
+        if (target && requested !== null && target.category !== requested) error(422, '移動先のフォルダーとカテゴリが一致しません。');
         for (const name of body.lectures) {
           const lecture = lectures.find(item => item.name === name);
           if (!lecture) error(404, '移動する講義が見つかりません。一覧を更新してください。');
-          if (target && target.category !== lecture.category) error(422, '講義と同じカテゴリのフォルダーを選んでください。カテゴリの変更は編集画面から行えます。');
+          const targetCategory = target?.category ?? requested ?? lecture.category;
+          if (requested === null && target && target.category !== lecture.category) error(422, '講義と同じカテゴリのフォルダーを選んでください。');
+          if (targetCategory !== lecture.category) {
+            if (targetCategory === OTHER.id) error(422, '移動先のカテゴリを選択してください。');
+            recategorized.push([name, targetCategory]);
+          }
           if (target) data.assignments[name] = target.id; else delete data.assignments[name];
         }
         moved = body.lectures;
       } else error(400, '操作内容を確認してください。');
       try { checkIndex(data); } catch (err) { if (err.status) throw err; error(422, 'フォルダーは8階層まで作成できます。作成先を確認してください。'); }
       const serialized = JSON.stringify(data, null, 2) + '\n';
+      for (const [name, category] of recategorized) await setCategory(name, category);
       for (const name of moved) await leaveInbox(name);
       if (current.raw?.toString('utf8') === serialized) return { ...await snapshot(), createdId };
       await mkdir(directory, { recursive: true });
