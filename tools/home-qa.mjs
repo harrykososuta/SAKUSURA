@@ -100,6 +100,7 @@ try {
   await size(1440, 1000); await cdp.evaluate("localStorage.setItem('sakusura-ui-settings',JSON.stringify({mode:'light',uiScale:1.25}));window.applyUiTheme()"); await fits();
   await theme('light'); await size(390, 844); await cdp.evaluate("localStorage.setItem('sakusura-ui-settings',JSON.stringify({mode:'light',uiScale:1.25}));window.applyUiTheme()"); await fits(); await theme('light');
   await size(1440, 1000); mode = 'empty'; await open('/home'); assert.match(await cdp.evaluate("document.getElementById('recent-list').textContent"), /最初の講義/);
+  assert.equal(await cdp.evaluate("document.getElementById('try-example').checkVisibility() || document.getElementById('lecture-example-dialog').open"), false);
   const mascotReady = () => cdp.evaluate("(()=>{const image=document.querySelector('#imported-list .inbox-mascot');return !!image&&image.complete&&image.naturalWidth>0&&image.checkVisibility()})()");
   await until(mascotReady, 'ファイルを受け取るサクを表示できません');
   await shot('home-empty.png');
@@ -124,6 +125,38 @@ try {
   }
   await open('/'); assert.match(await cdp.evaluate('document.title'), /HOME/);
   report.checks.push('全主要画面からHOMEへ移動・初期ルート・コマンドパレットからHOMEの検索');
+  const click = id => cdp.evaluate(`document.getElementById(${JSON.stringify(id)}).click()`);
+  const visibleExample = () => cdp.evaluate("[...document.getElementById('lecture-example-stage').shadowRoot.querySelectorAll('[data-block].visible')].map(item=>item.dataset.block)");
+  assert.equal(await cdp.evaluate("document.getElementById('try-example').checkVisibility() || document.getElementById('lecture-example-dialog').open"), false);
+  await click('start-lecture');
+  await until(() => cdp.evaluate("document.getElementById('try-example').checkVisibility() && !document.getElementById('lecture-start-submit').disabled"), '作成画面から見本を開けません');
+  await cdp.evaluate("document.getElementById('lecture-start-name').value='入力中のタイトル'");
+  await click('try-example');
+  await until(() => cdp.evaluate("!document.getElementById('lecture-example-copy').disabled"), '動く見本を読み込めません');
+  await click('lecture-example-close');
+  assert.equal(await cdp.evaluate("document.getElementById('lecture-start-dialog').open && document.getElementById('lecture-start-name').value==='入力中のタイトル'"), true);
+  await click('try-example');
+  await until(() => cdp.evaluate("!document.getElementById('lecture-example-copy').disabled"), '動く見本を読み込めません');
+  await click('lecture-example-next');
+  assert.deepEqual(await visibleExample(), []);
+  for (const expected of [['point'], ['point', 'reason'], ['point', 'reason', 'action'], ['question'], ['question', 'answer']]) {
+    await click('lecture-example-next');
+    assert.deepEqual(await visibleExample(), expected);
+  }
+  await click('lecture-example-prev');
+  assert.deepEqual(await visibleExample(), ['question']);
+  await size(390, 844); await fits();
+  assert.equal(await cdp.evaluate("document.getElementById('lecture-example-reading').checkVisibility()"), true);
+  await click('lecture-example-copy');
+  await until(() => cdp.evaluate("!document.getElementById('lecture-start-submit').disabled"), 'コピー用フォームを開けません');
+  assert.match(await cdp.evaluate("document.getElementById('lecture-start-name').value"), /3ステップ/);
+  assert.equal(await cdp.evaluate("document.getElementById('try-example').checkVisibility()"), false);
+  await click('lecture-start-cancel');
+  await click('start-lecture');
+  await until(() => cdp.evaluate("!document.getElementById('lecture-start-submit').disabled"), '新規作成用フォームを開けません');
+  assert.equal(await cdp.evaluate("document.getElementById('lecture-start-name').value"), '');
+  await click('lecture-start-cancel');
+  report.checks.push('作成画面から任意で見本を開く・閉じても入力を保持・順送りと解答の巻き戻し・モバイルでの本文表示・見本のコピー');
   report.errors = cdp.events.filter(event => event.method === 'Runtime.exceptionThrown').map(event => event.params.exceptionDetails.text);
   assert.deepEqual(report.errors, []);
   report.passed = true;

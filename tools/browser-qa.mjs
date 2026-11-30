@@ -287,8 +287,102 @@ try {
   await cdp.evaluate('slideStudio.player.load(0)');
   await until(async () => !await barShown() && await cursorIs('none'), '操作バー・カーソルが隠れません');
   checks.push('全画面のスライド一覧：開閉・縮小表示・矢印キー・選択で移動・再生中は一時停止・戻ったときは等倍');
+  const ventSweepState = `({
+    time: slideStudio.player.time,
+    positions: [...document.querySelectorAll('#slide-content [data-vent-sweep] mask rect:nth-child(2)')]
+      .map(rect => Number(rect.getAttribute('x')))
+  })`;
+  const pvloopTraceState = `({
+    time: slideStudio.player.time,
+    phases: [...document.querySelectorAll('#slide-content [data-pvloop-trace]')]
+      .map(g => Number(g.getAttribute('data-phase')))
+  })`;
+  const p01TraceState = `({
+    time: slideStudio.player.time,
+    phases: [...document.querySelectorAll('#slide-content [data-p01-trace]')]
+      .map(g => Number(g.getAttribute('data-phase')))
+  })`;
+  const lpvTraceState = `({
+    time: slideStudio.player.time,
+    phases: [...document.querySelectorAll('#slide-content [data-lpv-trace]')]
+      .map(g => Number(g.getAttribute('data-phase')))
+  })`;
+  const cpapTraceState = `({
+    time: slideStudio.player.time,
+    phases: [...document.querySelectorAll('#slide-content [data-cpap-trace]')]
+      .map(g => Number(g.getAttribute('data-phase')))
+  })`;
+  let ventPages = 0;
+  let pvloopPages = 0;
+  let p01Pages = 0;
+  let lpvPages = 0;
+  let cpapPages = 0;
   for (let index = 0; index < slideCount; index++) {
     await cdp.evaluate(`slideStudio.player.load(${index});slideStudio.player.seek(slideStudio.player.duration - .01)`);
+    if (await cdp.evaluate('!!slideStudio.player.slide.vent')) {
+      await cdp.evaluate('slideStudio.player.pause()');
+      const before = await cdp.evaluate(ventSweepState);
+      if (!before.positions.length) throw new Error(`スライド${index + 1}: 人工カテゴリC器の波形がありません`);
+      await until(async () => {
+        const after = await cdp.evaluate(ventSweepState);
+        return after.time === before.time && after.positions.length === before.positions.length
+          && after.positions.every((x, i) => Math.abs(x - before.positions[i]) > .5);
+      }, `スライド${index + 1}: 一時停止中に人工カテゴリC器の波形が進みません`);
+      ventPages++;
+    }
+    if (await cdp.evaluate('!!slideStudio.player.slide.pvloop')) {
+      await cdp.evaluate('slideStudio.player.pause()');
+      const before = await cdp.evaluate(pvloopTraceState);
+      if (!before.phases.length) throw new Error(`スライド${index + 1}: PVループのトレースがありません`);
+      await until(async () => {
+        const after = await cdp.evaluate(pvloopTraceState);
+        return after.time === before.time && after.phases.length === before.phases.length
+          && after.phases.every((p, i) => Math.abs(p - before.phases[i]) > .02);
+      }, `スライド${index + 1}: 一時停止中にPVループの吸気→呼気アニメーションが進みません`);
+      // スクリーンショット用に完成状態のループを描画して撮影する
+      await cdp.evaluate('slideStudio.player.seek(slideStudio.player.duration)');
+      pvloopPages++;
+    }
+    if (await cdp.evaluate('!!slideStudio.player.slide.p01')) {
+      await cdp.evaluate('slideStudio.player.pause()');
+      const before = await cdp.evaluate(p01TraceState);
+      if (!before.phases.length) throw new Error(`スライド${index + 1}: P0.1図解のトレースがありません`);
+      await until(async () => {
+        const after = await cdp.evaluate(p01TraceState);
+        return after.time === before.time && after.phases.length === before.phases.length
+          && after.phases.every((p, i) => Math.abs(p - before.phases[i]) > .02);
+      }, `スライド${index + 1}: 一時停止中にP0.1図解のアニメーションが進みません`);
+      await cdp.evaluate('slideStudio.player.seek(slideStudio.player.duration)');
+      p01Pages++;
+    }
+    if (await cdp.evaluate('!!slideStudio.player.slide.lpv')) {
+      await cdp.evaluate('slideStudio.player.pause()');
+      const before = await cdp.evaluate(lpvTraceState);
+      if (!before.phases.length) throw new Error(`スライド${index + 1}: 肺保護戦略図解のトレースがありません`);
+      await until(async () => {
+        const after = await cdp.evaluate(lpvTraceState);
+        return after.time === before.time && after.phases.length === before.phases.length
+          && after.phases.every((p, i) => Math.abs(p - before.phases[i]) > .02);
+      }, `スライド${index + 1}: 一時停止中に肺保護戦略図解のアニメーションが進みません`);
+      await cdp.evaluate('slideStudio.player.seek(slideStudio.player.duration)');
+      lpvPages++;
+    }
+    if (await cdp.evaluate('!!slideStudio.player.slide.cpap')) {
+      await cdp.evaluate('slideStudio.player.pause()');
+      const before = await cdp.evaluate(cpapTraceState);
+      if (before.phases.length) {
+        await until(async () => {
+          const after = await cdp.evaluate(cpapTraceState);
+          return after.time === before.time && after.phases.length === before.phases.length
+            && after.phases.every((p, i) => Math.abs(p - before.phases[i]) > .02);
+        }, `スライド${index + 1}: 一時停止中にCPAP波形アニメーションが進みません`);
+        cpapPages++;
+      } else {
+        const hasSvg = await cdp.evaluate('!!document.querySelector("#slide-content .cpap-cover-panel svg, #slide-content .cpap-panel-side svg, #slide-content .cpap-panel-wide svg")');
+        if (!hasSvg) throw new Error(`スライド${index + 1}: CPAP図解SVGが描画されていません`);
+      }
+      await cdp.evaluate('slideStudio.player.seek(slideStudio.player.duration)');
+    }
     await sleep(350);
     // 画像（とその上のラベル枠の大きさ）が確定してから検査・撮影する。
     await until(() => cdp.evaluate("[...document.querySelectorAll('#slide-content img')].every(img => img.complete && img.naturalWidth > 0)"), `スライド${index + 1}の画像を読み込めません`);
@@ -296,19 +390,20 @@ try {
     const layoutErrors = await cdp.evaluate(`(() => {
       const stage=document.getElementById('stage').getBoundingClientRect();
       const footer=document.querySelector('.slide-footer').getBoundingClientRect();
-      const h=document.querySelector('h1').getBoundingClientRect();
+      const heading=document.querySelector('h1');
       const blocks=[...document.querySelectorAll('#slide-content [data-block]')];
       const issues=[];
       if(slideStudio.player.slide.layout==='document') {
-        for(const el of [document.querySelector('h1'),...blocks]){
+        for(const el of [heading,...blocks].filter(Boolean)){
           const r=el.getBoundingClientRect();
           if(r.left<stage.left-1||r.top<stage.top-1||r.right>stage.right+1||r.bottom>stage.bottom+1)issues.push(el.textContent||el.alt||'画像');
           if(el.clientWidth&&el.scrollWidth>el.clientWidth+2)issues.push('文字の幅: '+el.textContent.slice(0,25));
         }
         return issues;
       }
+      const h=heading.getBoundingClientRect();
       // 年表（timeline）は年・出来事を列の外へ広げて上下交互に置くため、列ではなく文字の箱で測る。
-      for(const block of [document.querySelector('h1'),...blocks]) {
+      for(const block of [heading,...blocks]) {
         const el=block.matches('.layout-timeline .blocks > [data-block]') ? block.querySelector('.block-body') : block;
         const r=el.getBoundingClientRect();
         if(r.left < stage.left || r.right > stage.right || r.bottom > footer.top-10 || el.scrollWidth > el.clientWidth+2 || el.scrollHeight > el.clientHeight+2) issues.push(el.textContent);
@@ -330,21 +425,23 @@ try {
       if(!themed){ corner('brand','右上のSAKUSURA',true,false); corner('slide-number','右下のページ番号',true,true); corner('lecture-title','左下の表題',false,true); }
       if(!free && document.getElementById('brand').textContent.trim()!=='SAKUSURA') issues.push('右上はSAKUSURAです');
       if(document.getElementById('slide-number').textContent.trim()!==String(slideStudio.player.index+1).padStart(2,'0')) issues.push('ページ番号が違います');
-      const layout=slideStudio.player.slide.layout;
+      const layout=slideStudio.player.slide.layout, freeform=slideStudio.player.slide.document?.freeform===true;
       if(!free && layout==='title' && slideStudio.player.lecture.demo!==true && !/^#\\d+$/.test(document.querySelector('.deck-number')?.textContent||'')) issues.push('サムネイルに #演題番号 がありません');
-      if(!themed && !['title','message'].includes(layout) && css(document.querySelector('h1')).fontSize!=='40px') issues.push('見出しが40pxではありません');
-      if(!themed) for(const el of document.querySelectorAll('.block-text')) if(css(el).fontSize!=='28px') issues.push('本文が28pxではありません');
-      if(!themed && layout==='message' && css(document.querySelector('h1')).fontSize!==(slideStudio.player.slide.people?.length ? '68px' : '76px')) issues.push('一文スライドの一文が76px（人物紹介つきは68px）ではありません');
+      const heading=document.querySelector('h1');
+      const normalHeadingSize=heading&&!heading.hasAttribute('data-format-size');
+      if(!themed && !freeform && normalHeadingSize && !['title','message'].includes(layout) && css(heading).fontSize!=='40px') issues.push('見出しが40pxではありません');
+      if(!themed) for(const el of document.querySelectorAll('.block-text:not([data-format-size])')) if(css(el).fontSize!=='28px') issues.push('本文が28pxではありません');
+      if(!themed && normalHeadingSize && layout==='message' && css(heading).fontSize!==(slideStudio.player.slide.people?.length ? '68px' : '76px')) issues.push('一文スライドの一文が76px（人物紹介つきは68px）ではありません');
       // 本文の下のまとめの一文：28px・1行に収まること（省略記号で切れていないこと）
       for(const el of document.querySelectorAll('.slide-note')) {
-        if(!themed && css(el).fontSize!=='28px') issues.push('まとめの一文が28pxではありません');
+        if(!themed && !el.hasAttribute('data-format-size') && css(el).fontSize!=='28px') issues.push('まとめの一文が28pxではありません');
         if(el.scrollWidth>el.clientWidth+1) issues.push('まとめの一文が1行に収まりません: '+el.textContent.slice(0,20));
         // 本文・画像の下端が、まとめの一文の線より上にあること（16pxの余白）
         const top=el.getBoundingClientRect().top;
         for(const other of document.querySelectorAll('.blocks .block-text, .blocks .block-detail, .blocks .block-label, .blocks img, .slide-image')) if(other.getBoundingClientRect().bottom>top-16) { issues.push('本文がまとめの一文に近すぎるか重なっています: '+(other.textContent||other.alt||'画像').slice(0,20)); break; }
       }
       const grays=new Set(['rgb(51, 51, 51)','rgb(118, 118, 118)','rgb(138, 138, 138)']);
-      if(!themed) for(const el of document.querySelectorAll('#slide-content *')) if(el.childNodes.length && [...el.childNodes].some(n=>n.nodeType===3&&n.textContent.trim()) && !grays.has(css(el).color)) issues.push('グレー以外の文字色: '+el.textContent.slice(0,20));
+      if(!themed) for(const el of document.querySelectorAll('#slide-content *')) if(!el.closest('[data-format-color]')&&el.childNodes.length&&[...el.childNodes].some(n=>n.nodeType===3&&n.textContent.trim())&&!grays.has(css(el).color)) issues.push('グレー以外の文字色: '+el.textContent.slice(0,20));
       if(!free && layout==='message' && document.querySelectorAll('#slide-content [data-block]').length) issues.push('一文スライドに本文があります');
       // カテゴリの配色（左端の帯の色）と、サムネイルのカテゴリ名
       const category=${JSON.stringify(CATEGORIES)}[appearance ? appearance.category : slideStudio.player.lecture.category];
@@ -352,7 +449,7 @@ try {
         if(css(document.getElementById('stage')).getPropertyValue('--primary').trim()!==category.colors.primary) issues.push('カテゴリの配色が反映されていません');
         if(layout==='title' && document.querySelector('.category-tag')?.textContent!==category.name) issues.push('サムネイルにカテゴリ名がありません');
       }
-      if(!themed && !/Noto Sans JP|BIZ UDPGothic/.test(css(document.querySelector('h1')).fontFamily)) issues.push('書体が規格外です');
+      if(!themed && !freeform && heading && !heading.querySelector('[data-format-font]') && !/Noto Sans JP|BIZ UDPGothic/.test(css(heading).fontFamily)) issues.push('書体が規格外です');
       // 画像の上のラベル：スライドの外にはみ出さない・ラベル同士が重ならない
       const tags=[...document.querySelectorAll('.image-label span')].map(el=>({text:el.textContent,r:el.getBoundingClientRect()}));
       for(const t of tags) if(t.r.left<stage.left||t.r.right>stage.right||t.r.top<stage.top||t.r.bottom>stage.bottom) issues.push('ラベルがはみ出しています: '+t.text);
@@ -368,8 +465,8 @@ try {
         if(r.left<band-1||r.right>stage.right+1||r.top<stage.top-1||r.bottom>stage.bottom+1) issues.push(name+'がスライドの外または左端の帯にはみ出しています');
         if(fixed.some(f=>overlap(r,f))) issues.push(name+'がSAKUSURA・ページ番号・表題と重なっています');
         if(!el.classList.contains('shape-text')) continue;
-        if(!themed && !['28px','40px'].includes(css(el).fontSize)) issues.push(name+'が28px／40pxではありません');
-        if(!themed && !grays.has(css(el).color)) issues.push(name+'がグレー以外の文字色です');
+        if(!themed && !el.hasAttribute('data-format-size') && !['28px','40px'].includes(css(el).fontSize)) issues.push(name+'が28px／40pxではありません');
+        if(!themed && !el.hasAttribute('data-format-color') && !grays.has(css(el).color)) issues.push(name+'がグレー以外の文字色です');
         if(el.scrollWidth>el.clientWidth+2) issues.push(name+'が枠からはみ出しています');
         if(texts.some(t=>overlap(r,t))) issues.push(name+'が見出し・本文の文字と重なっています');
       }
@@ -382,6 +479,11 @@ try {
     report.screenshots.push(`reports/${name}/${file}`);
   }
   checks.push(`全${slideCount}枚のはみ出し・重なり検査とスクリーンショット`);
+  if (ventPages) checks.push(`人工カテゴリC器の波形${ventPages}枚：一時停止中も時間波形が進む`);
+  if (pvloopPages) checks.push(`PVループ${pvloopPages}枚：一時停止中も吸気→呼気ループが進む`);
+  if (p01Pages) checks.push(`P0.1図解${p01Pages}枚：一時停止中も波形・フローが進む`);
+  if (lpvPages) checks.push(`肺保護戦略図解${lpvPages}枚：一時停止中も波形・フローが進む`);
+  if (cpapPages) checks.push(`CPAP図解${cpapPages}枚：一時停止中も波形・フローが進む`);
   // 実際のendedイベントによる自動送り。音声を消費せず末尾へシークする。
   await cdp.evaluate('slideStudio.player.load(0);slideStudio.player.play()');
   await until(() => cdp.evaluate("slideStudio.player.state==='playing'"), '自動送りテストの再生に失敗');

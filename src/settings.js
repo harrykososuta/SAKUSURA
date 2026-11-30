@@ -1,7 +1,11 @@
 // ツールの表示設定。講義データには含めず、このブラウザの localStorage に保存する。
 const $ = id => document.getElementById(id);
 const KEY = 'sakusura-ui-settings';
-const VIEW_KEYS = ['sakusura-editor-slides-width', 'sakusura-editor-right-width', 'sakusura-library-expanded', 'sakusura-editor-audio-collapsed'];
+export const AUDIO_VIEW_KEY = 'sakusura-editor-audio-collapsed';
+const VIEW_KEYS = ['sakusura-editor-slides-width', 'sakusura-editor-right-width', 'sakusura-library-expanded', AUDIO_VIEW_KEY];
+export function readAudioCollapsed() {
+  try { return localStorage.getItem(AUDIO_VIEW_KEY) !== ''; } catch { return true; }
+}
 export const THEMES = [
   { id: 'navy', name: 'ネイビー', note: '標準', colors: ['#263b60', '#547bb7', '#edf2f9'] },
   { id: 'teal', name: 'ティール', colors: ['#1f5a5e', '#3f9590', '#e6f3f2'] },
@@ -71,11 +75,13 @@ if ($('theme-options')) {
   }
   $('snap-default').checked = settings.snap;
   $('snap-default').addEventListener('change', event => writeSettings({ snap: event.target.checked }));
-  let collapsed = false; try { collapsed = localStorage.getItem('sakusura-editor-audio-collapsed') === '1'; } catch {}
-  $('audio-collapsed').checked = collapsed;
+  $('audio-collapsed').checked = readAudioCollapsed();
   $('audio-collapsed').addEventListener('change', event => {
-    try { localStorage.setItem('sakusura-editor-audio-collapsed', event.target.checked ? '1' : ''); showStatus('設定を保存しました。開いている他の画面にも反映されます。'); }
+    try { localStorage.setItem(AUDIO_VIEW_KEY, event.target.checked ? '1' : ''); showStatus('設定を保存しました。開いている他の画面にも反映されます。'); }
     catch { showStatus('このブラウザでは設定を保存できません。', true); }
+  });
+  window.addEventListener('storage', event => {
+    if (event.key === AUDIO_VIEW_KEY || event.key === null) $('audio-collapsed').checked = readAudioCollapsed();
   });
   $('library-sort').value = settings.librarySort;
   $('library-sort').addEventListener('change', event => writeSettings({ librarySort: event.target.value }));
@@ -83,7 +89,7 @@ if ($('theme-options')) {
   $('library-density').addEventListener('change', event => writeSettings({ libraryDensity: event.target.value }));
   $('reset-view').addEventListener('click', () => {
     try { for (const key of VIEW_KEYS) localStorage.removeItem(key); } catch {}
-    $('audio-collapsed').checked = false;
+    $('audio-collapsed').checked = readAudioCollapsed();
     showStatus('スライド一覧・右パネルの幅、フォルダーの開閉、原稿欄の開閉を初期状態に戻しました。');
   });
   $('reset-all').addEventListener('click', () => {

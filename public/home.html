@@ -22,6 +22,11 @@
   </header>
   <main id="main">
     <h1 id="welcome-title" class="sr-only">ホーム</h1>
+    <div class="home-start">
+      <button id="start-lecture" class="start-action start-primary" type="button" aria-haspopup="dialog">
+        <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M10 4v12M4 10h12"/></svg> 新しく作る
+      </button>
+    </div>
     <div id="home-error" role="alert" hidden></div>
     <div class="dashboard-grid">
       <section class="panel status-section" aria-labelledby="status-title">
@@ -48,4 +53,40 @@
       </section>
     </div>
   </main>
+  <dialog id="lecture-start-dialog" class="home-start-dialog" aria-labelledby="lecture-start-title" aria-describedby="lecture-start-description">
+    <form id="lecture-start-form">
+      <h2 id="lecture-start-title">新しい講義</h2>
+      <p id="lecture-start-description" class="start-description"></p>
+      <label class="start-field">講義のタイトル
+        <input id="lecture-start-name" type="text" maxlength="60" required autocomplete="off" autofocus>
+      </label>
+      <label class="start-field">デザイン
+        <select id="lecture-start-design" required></select>
+      </label>
+      <p id="lecture-start-error" class="start-error" role="alert" hidden></p>
+      <div class="start-dialog-actions">
+        <button id="lecture-start-cancel" type="button" class="start-action">キャンセル</button>
+        <button id="lecture-start-submit" type="submit" class="start-action start-primary" disabled>作成して編集</button>
+      </div>
+      <button id="try-example" class="start-example-link" type="button" aria-haspopup="dialog">動く見本を試す</button>
+    </form>
+  </dialog>
+  <dialog id="lecture-example-dialog" class="home-start-dialog example-dialog" aria-labelledby="lecture-example-title">
+    <div class="example-header">
+      <div><h2 id="lecture-example-title">動く見本</h2><p class="start-description">「進む」を押すたびに、図の要点や確認問題の答えを表示します。</p></div>
+      <button id="lecture-example-close" type="button" class="start-action" autofocus>閉じる</button>
+    </div>
+    <div id="lecture-example-stage" aria-label="見本のスライド"></div>
+    <div id="lecture-example-reading" class="example-reading" aria-live="polite" hidden>
+      <strong id="lecture-example-heading"></strong>
+      <ul id="lecture-example-points"></ul>
+    </div>
+    <p id="lecture-example-error" class="start-error" role="alert" hidden></p>
+    <div class="start-dialog-actions example-controls">
+      <span id="lecture-example-counter" role="status">読み込み中…</span>
+      <button id="lecture-example-prev" type="button" class="start-action" disabled>戻る</button>
+      <button id="lecture-example-next" type="button" class="start-action" disabled>進む</button>
+      <button id="lecture-example-copy" type="button" class="start-action start-primary" disabled>見本をコピーして作る</button>
+    </div>
+  </dialog>
 </body></html>

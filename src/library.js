@@ -9,11 +9,15 @@ const selected = new Set(), selectedFolders = new Set(), selectedTrash = new Set
 let dragging = null, deleting = null, movingFolders = [], movingCategory = null;
 function clearSelection(){ selected.clear();selectedFolders.clear();selectedTrash.clear(); }
 const openedLecture = new URLSearchParams(location.search).get('lecture');
-const expanded = new Set((() => { try { return JSON.parse(localStorage.getItem('sakusura-library-expanded') ?? '[]'); } catch { return []; } })());
-function saveExpanded() { try { localStorage.setItem('sakusura-library-expanded', JSON.stringify([...expanded])); } catch {} }
+const main = document.querySelector('main');
+const RETURN_VIEW_KEY = 'sakusura-library-return';
+const SLIDE_VIEW_KEY = 'sakusura-library-slide-view';
+const manuallyExpanded = new Set(), expandedPath = new Set();
+const isTreeExpanded = key => manuallyExpanded.has(key) || expandedPath.has(key);
 // 一覧は20件ずつのページに分ける。表示の密度（標準／コンパクト）は設定画面で選ぶ。
 const PAGE_SIZE = 20;
-let page = 1;
+let page = 1, searchScope = 'all', foldersOpen = null;
+history.scrollRestoration = 'manual';
 function applyDensity() { document.querySelector('.lecture-section').classList.toggle('is-compact', readSettings().libraryDensity === 'compact'); }
 function folderIcon() {
   const holder = document.createElement('span');
@@ -54,31 +58,98 @@ async function refresh() {
   for(const id of selectedTrash)if(!(data.trash??[]).some(item=>item.id===id))selectedTrash.delete(id);
   render();
 }
-function readLocation() {
-  const params = new URLSearchParams(location.search), folder = getFolder(params.get('folder'));
-  if(['trash','inbox'].includes(params.get('view'))){category=params.get('view');folderId=null;return;}
-  folderId = folder?.id ?? null;
-  category = folder?.category ?? (categoryInfo(params.get('category')) ? params.get('category') : 'all');
+function searchScopes() {
+  if (folderId) return ['folder', 'category', 'all'];
+  return categoryInfo(category) ? ['category', 'all'] : ['all'];
 }
-function reveal() {
-  if (!SPECIAL_VIEWS.includes(category)) expanded.add(`category:${category}`);
-  for (let folder = currentFolder(); folder; folder = getFolder(folder.parentId)) expanded.add(folder.id);
-  saveExpanded();
+function viewState() {
+  return { category, folderId, query: $('search').value, searchScope, sort: $('sort').value, page, scroll: main.scrollTop, foldersOpen };
 }
-function navigate(nextCategory = 'all', nextFolder = null, push = true) {
-  category = nextCategory; folderId = nextFolder; page = 1; clearSelection(); reveal(); $('search').value = ''; showError(); $('library-status').textContent = '';
-  const url = new URL(location.href); url.searchParams.delete('category'); url.searchParams.delete('folder'); url.searchParams.delete('view');
-  if(category==='trash'||category==='inbox')url.searchParams.set('view',category);
+function writeLocation(push = false) {
+  const url = new URL(location.href);
+  for (const key of ['category', 'folder', 'view']) url.searchParams.delete(key);
+  if (category === 'trash' || category === 'inbox') url.searchParams.set('view', category);
   else if (category !== 'all') url.searchParams.set('category', category);
   if (folderId) url.searchParams.set('folder', folderId);
-  if (push) history.pushState(null, '', url);
+  history[push ? 'pushState' : 'replaceState']({ library: viewState() }, '', url);
+}
+function saveHistory() {
+  if (data) history.replaceState({ library: viewState() }, '');
+}
+function returnView(params) {
+  if (['category', 'folder', 'view'].some(key => params.has(key))) return null;
+  try {
+    if (params.get('from') === 'reports') return JSON.parse(sessionStorage.getItem(SLIDE_VIEW_KEY))?.view;
+    if (params.get('from') !== 'library' || !openedLecture) return null;
+    const saved = JSON.parse(sessionStorage.getItem(RETURN_VIEW_KEY));
+    return saved?.lecture === openedLecture ? saved.view : null;
+  } catch { return null; }
+}
+function bindLectureLink(link, href, name) {
+  const url = new URL(href, location.origin);
+  url.searchParams.set('from', 'library');
+  link.href = url;
+  link.onclick = () => {
+    saveHistory();
+    try { sessionStorage.setItem(RETURN_VIEW_KEY, JSON.stringify({ lecture: name, view: viewState() })); } catch {}
+  };
+}
+function restoreView() {
+  const params = new URLSearchParams(location.search);
+  const saved = history.state?.library ?? returnView(params);
+  const requested = saved?.category ?? params.get('view') ?? params.get('category');
+  const folder = ['trash', 'inbox'].includes(requested) ? null : getFolder(saved?.folderId ?? params.get('folder'));
+  folderId = folder?.id ?? null;
+  category = folder?.category ?? (SPECIAL_VIEWS.includes(requested) || categoryInfo(requested) ? requested : 'all');
+  $('search').value = saved?.query ?? '';
+  $('sort').value = ['updated', 'title', 'number'].includes(saved?.sort) ? saved.sort : readSettings().librarySort;
+  const scopes = searchScopes();
+  searchScope = scopes.includes(saved?.searchScope) ? saved.searchScope : scopes[0];
+  foldersOpen = saved?.foldersOpen ?? null;
+  page = Number.isSafeInteger(saved?.page) && saved.page > 0 ? saved.page : 1;
+  if (!saved && openedLecture && category !== 'trash') {
+    const index = filteredLectures().findIndex(item => item.name === openedLecture);
+    if (index >= 0) page = Math.floor(index / PAGE_SIZE) + 1;
+  }
+  clearSelection(); revealFolderPath(); render();
+  showCurrentTreeRow();
+  main.scrollTop = saved?.scroll ?? 0;
+  writeLocation();
+}
+function revealFolderPath() {
+  expandedPath.clear();
+  const current = currentFolder();
+  if (!current) return;
+  expandedPath.add(`category:${current.category}`);
+  for (let folder = getFolder(current.parentId); folder; folder = getFolder(folder.parentId)) expandedPath.add(folder.id);
+}
+function navigate(nextCategory = 'all', nextFolder = null) {
+  saveHistory();
+  category = nextCategory; folderId = nextFolder; page = 1; clearSelection(); revealFolderPath(); $('search').value = ''; showError(); $('library-status').textContent = '';
+  searchScope = searchScopes()[0];
+  foldersOpen = null;
   render();
+  showCurrentTreeRow();
+  main.scrollTop = 0;
+  writeLocation(true);
 }
 function treeButton(label, count, onClick, { active = false, categoryId = null, folder = null } = {}) {
   const button = make('button', `tree-button${folder ? '' : ' category-root'}`);
-  if (folder) { button.dataset.folder = folder.id; button.append(folderIcon()); button.classList.toggle('is-selected', selectedFolders.has(folder.id)); }
-  else { const dot = make('span', 'category-dot'); color(dot, categoryId); button.dataset.category = categoryId; button.append(dot); }
-  button.append(make('span', 'tree-label', label), make('small', '', count));
+  if (folder) {
+    button.dataset.folder = folder.id;
+    button.append(folderIcon());
+    button.classList.toggle('is-selected', selectedFolders.has(folder.id));
+  } else {
+    const dot = make('span', 'category-dot');
+    color(dot, categoryId);
+    button.dataset.category = categoryId;
+    button.classList.toggle('in-current-category', category === categoryId);
+    button.append(dot);
+  }
+  const name = make('span', 'tree-label', label);
+  name.title = label;
+  button.setAttribute('aria-label', `${label}、スライド${count}件`);
+  button.append(name, make('small', 'tree-count', count));
   if (active) button.setAttribute('aria-current', 'page');
   button.addEventListener('click', onClick);
   if(folder)attachDrag(button,{folders:[folder.id],lectures:[]});
@@ -86,33 +157,49 @@ function treeButton(label, count, onClick, { active = false, categoryId = null, 
   return button;
 }
 function setExpanded(item, key, open) {
-  if (open) expanded.add(key); else expanded.delete(key); saveExpanded();
+  if (open) manuallyExpanded.add(key);
+  else {
+    manuallyExpanded.delete(key);
+    expandedPath.delete(key);
+  }
   item.querySelector(':scope > .tree-row > .tree-toggle').setAttribute('aria-expanded', String(open));
   item.querySelector(':scope > .tree-children').hidden = !open;
 }
-function treeNode(key, button, folders, depth) {
-  const item = make('div', 'tree-item'), row = make('div', 'tree-row'), toggle = make('button', 'tree-toggle'), group = make('div', 'tree-children'), open = expanded.has(key);
-  row.style.setProperty('--depth', depth); group.style.setProperty('--depth', depth + 1); group.hidden = !open;
+function treeNode(key, button, folders) {
+  const item = make('div', 'tree-item'), row = make('div', 'tree-row'), toggle = make('button', 'tree-toggle'), group = make('div', 'tree-children');
+  const open = folders.length > 0 && isTreeExpanded(key);
+  group.hidden = !open;
   if (folders.length) {
+    group.id = `children-${key}`;
+    toggle.setAttribute('aria-controls', group.id);
     toggle.setAttribute('aria-expanded', String(open)); toggle.setAttribute('aria-label', `${button.querySelector('.tree-label').textContent}の中を開閉`);
-    toggle.addEventListener('click', () => setExpanded(item, key, !expanded.has(key)));
+    toggle.addEventListener('click', () => setExpanded(item, key, !isTreeExpanded(key)));
     // ドラッグ中に閉じたフォルダーの上で止めると開く。
     let timer = null; const stop = () => { clearTimeout(timer); timer = null; };
-    button.addEventListener('dragover', () => { if (dragging && !expanded.has(key) && !timer) timer = setTimeout(() => setExpanded(item, key, true), 600); });
+    button.addEventListener('dragover', () => { if (dragging && !isTreeExpanded(key) && !timer) timer = setTimeout(() => setExpanded(item, key, true), 600); });
     button.addEventListener('dragleave', stop); button.addEventListener('drop', stop);
   } else { toggle.disabled = true; toggle.tabIndex = -1; toggle.setAttribute('aria-hidden', 'true'); }
-  for (const folder of folders) group.append(folderNode(folder, depth + 1));
+  for (const folder of folders) group.append(folderNode(folder));
   row.append(toggle, button); item.append(row, group); return item;
 }
-function folderNode(folder, depth) {
+function folderNode(folder) {
   const button = treeButton(folder.name, folderCount(folder.id), event => {
     if (event.ctrlKey || event.metaKey || event.shiftKey) { if (selectedFolders.has(folder.id)) selectedFolders.delete(folder.id); else selectedFolders.add(folder.id); renderTree(); renderLectures(); return; }
     navigate(folder.category, folder.id);
   }, { folder, active: folderId === folder.id });
-  return treeNode(folder.id, button, childFolders(folder.id, folder.category), depth);
+  return treeNode(folder.id, button, childFolders(folder.id, folder.category));
 }
 function renderTree() {
-  $('folder-tree').replaceChildren(...data.categories.map(item => treeNode(`category:${item.id}`, treeButton(item.name, data.lectures.filter(lecture => lecture.category === item.id).length, () => navigate(item.id), { categoryId: item.id, active: category === item.id && !folderId }), childFolders(null, item.id), 0)));
+  $('folder-tree').replaceChildren(...data.categories.map(item => treeNode(`category:${item.id}`, treeButton(item.name, data.lectures.filter(lecture => lecture.category === item.id).length, () => navigate(item.id), { categoryId: item.id, active: category === item.id && !folderId }), childFolders(null, item.id))));
+}
+function showCurrentTreeRow() {
+  const panel = $('slide-folders');
+  const current = panel.querySelector('[aria-current="page"]');
+  if (!current?.offsetParent) return;
+  const top = current.offsetTop - panel.querySelector('.folder-panel-heading').offsetHeight;
+  const bottom = current.offsetTop + current.offsetHeight - panel.clientHeight;
+  if (panel.scrollTop > top) panel.scrollTop = top;
+  else if (panel.scrollTop < bottom) panel.scrollTop = bottom;
 }
 function tabButton(label, count, onClick, { active = false, categoryId = null } = {}) {
   const button = make('button', 'category-tab');
@@ -127,7 +214,14 @@ function renderTabs() {
   const trash = tabButton('ごみ箱', (data.trash ?? []).length, () => navigate('trash'), { active: category === 'trash' }); trash.id = 'trash-nav'; trash.classList.add('tab-trash'); attachDrop(trash, () => ({ trash: true }));
   // 共有で受け取った講義の受け取り箱。講義のカテゴリは送り主のまま変えず、「整理」で移すとここから外れる（share.json の inbox）。
   const inbox = tabButton('共有で受け取った', data.lectures.filter(item => item.share?.inbox).length, () => navigate('inbox'), { active: category === 'inbox' }); inbox.id = 'inbox-nav'; inbox.classList.add('tab-inbox');
-  $('category-tabs').replaceChildren(tabButton('すべてのスライド', data.lectures.length, () => navigate(), { active: category === 'all' }), ...data.categories.map(item => tabButton(item.name, data.lectures.filter(lecture => lecture.category === item.id).length, () => navigate(item.id), { categoryId: item.id, active: category === item.id })), inbox, trash);
+  const tabs = $('category-tabs');
+  tabs.replaceChildren(tabButton('すべてのスライド', data.lectures.length, () => navigate(), { active: category === 'all' }), ...data.categories.map(item => tabButton(item.name, data.lectures.filter(lecture => lecture.category === item.id).length, () => navigate(item.id), { categoryId: item.id, active: category === item.id })), inbox, trash);
+  if (tabs.scrollWidth > tabs.clientWidth) {
+    const visible = tabs.getBoundingClientRect();
+    const active = tabs.querySelector('[aria-current="page"]').getBoundingClientRect();
+    if (active.left < visible.left) tabs.scrollLeft += active.left - visible.left - 8;
+    else if (active.right > visible.right) tabs.scrollLeft += active.right - visible.right + 8;
+  }
 }
 function renderBreadcrumbs() {
   const crumbs = [{ text: 'すべてのスライド', category: 'all', folder: null }];
@@ -142,52 +236,72 @@ function renderBreadcrumbs() {
     const last = index === crumbs.length - 1;
     const button = make('button', last ? 'crumb-current' : 'crumb', crumb.text);
     if (last) button.setAttribute('aria-current', 'location');
-    if (!crumb.search) button.addEventListener('click', () => { if (query) { $('search').value = ''; } navigate(crumb.category, crumb.folder); });
+    if (!crumb.search) button.addEventListener('click', () => navigate(crumb.category, crumb.folder));
     if(!crumb.search&&!SPECIAL_VIEWS.includes(crumb.category))attachDrop(button,()=>({category:crumb.category,folderId:crumb.folder}));
     $('breadcrumbs').append(button);
   }
 }
 function visibleFolders(){ return SPECIAL_VIEWS.includes(category)||$('search').value.trim()?[]:childFolders(folderId,category); }
-function folderRow(folder) {
-  const tr = make('tr','folder-row'); tr.dataset.folderRow = folder.id; attachDrag(tr,{folders:[folder.id],lectures:[]}); attachDrop(tr,()=>({category:folder.category,folderId:folder.id}));
-  const checkCell = make('td','check-cell'), check = make('input'); check.type = 'checkbox'; check.checked = selectedFolders.has(folder.id); check.setAttribute('aria-label', `${folder.name}を選択`);
-  check.addEventListener('change', () => { if (check.checked) selectedFolders.add(folder.id); else selectedFolders.delete(folder.id); renderTree(); renderSelection(); }); checkCell.append(check);
-  const title = make('td','lecture-title-cell'), link = make('a','folder-open'); color(link,folder.category);
+function folderItem(folder) {
+  const row = make('li', 'folder-item');
+  row.dataset.folderRow = folder.id;
+  attachDrag(row, { folders: [folder.id], lectures: [] });
+  attachDrop(row, () => ({ category: folder.category, folderId: folder.id }));
+  const check = make('input');
+  check.type = 'checkbox';
+  check.checked = selectedFolders.has(folder.id);
+  check.setAttribute('aria-label', `${folder.name}を選択`);
+  check.addEventListener('change', () => { if (check.checked) selectedFolders.add(folder.id); else selectedFolders.delete(folder.id); renderTree(); renderSelection(); });
+  const link = make('a', 'folder-open');
+  color(link, folder.category);
   link.href = `/library?category=${encodeURIComponent(folder.category)}&folder=${encodeURIComponent(folder.id)}`; link.append(folderIcon(), make('span','',folder.name));
   link.addEventListener('click', event => { if (event.ctrlKey || event.metaKey || event.shiftKey) return; event.preventDefault(); navigate(folder.category, folder.id); });
-  const subs = childFolders(folder.id, folder.category).length;
-  title.append(link, make('div','lecture-meta', subs ? `フォルダー · 子フォルダー ${subs}個` : 'フォルダー'));
-  const place = make('td','location-cell'), cat = make('strong'), dot = make('span','category-dot'); color(dot,folder.category);
-  cat.append(dot,document.createTextNode(categoryInfo(folder.category)?.name ?? 'カテゴリ未設定')); place.append(cat, make('span','',getFolder(folder.parentId)?.path ?? 'カテゴリ直下'));
-  const actions = make('td'), buttons = make('div','row-actions'), open = make('a','','開く'); open.href = link.href;
-  open.addEventListener('click', event => { event.preventDefault(); navigate(folder.category, folder.id); });
-  const move = make('button','','整理'); move.setAttribute('aria-label',`${folder.name}の移動先を変更`); move.addEventListener('click',()=>openMove([],[folder.id]));
-  buttons.append(open,move); actions.append(buttons);
-  tr.append(checkCell,title,place,make('td','pages-column',`スライド ${folderCount(folder.id)}件`),make('td','date-column','—'),actions);
-  return tr;
+  const move = make('button', 'folder-move', '整理');
+  move.setAttribute('aria-label', `${folder.name}の移動先を変更`);
+  move.addEventListener('click', () => openMove([], [folder.id]));
+  row.append(check, link, make('span', 'folder-lecture-count', `${folderCount(folder.id)}件`), move);
+  return row;
+}
+function renderFolders(folders, lectureCount) {
+  const list = $('folder-list');
+  const open = folders.length > 0 && (foldersOpen ?? (folders.length <= 4 || !lectureCount));
+  $('folder-section').hidden = !folders.length;
+  $('folder-list-toggle').setAttribute('aria-expanded', String(open));
+  $('folder-list-count').textContent = `${folders.length}個`;
+  $('folder-selection').hidden = !open;
+  const scroll = list.scrollTop;
+  list.hidden = !open;
+  list.replaceChildren(...(open ? folders.map(folderItem) : []));
+  list.scrollTop = scroll;
+}
+function renderSearchScope() {
+  const scope = $('search-scope'), scopes = searchScopes();
+  if (!scopes.includes(searchScope)) searchScope = scopes[0];
+  for (const option of scope.options) option.hidden = option.disabled = !scopes.includes(option.value);
+  scope.value = searchScope;
+  scope.hidden = scopes.length === 1;
 }
 function filteredLectures() {
   const query = $('search').value.trim().normalize('NFKC').toLocaleLowerCase('ja');
   const list = data.lectures.filter(item => {
     if (category === 'inbox') { if (!item.share?.inbox) return false; }
-    else if (category !== 'all' && item.category !== category) return false;
-    else if (category !== 'all') {
-      if (query) { if (folderId && !within(item.folderId, folderId)) return false; }
-      else if (item.folderId !== folderId) return false;
+    else if (category !== 'all' && (!query || searchScope !== 'all')) {
+      if (item.category !== category) return false;
+      if (!query && item.folderId !== folderId) return false;
+      if (query && searchScope === 'folder' && !within(item.folderId, folderId)) return false;
     }
     return !query || `${item.title} ${item.number} #${String(item.number).padStart(2,'0')} ${item.description} ${item.folderPath} ${item.name}`.normalize('NFKC').toLocaleLowerCase('ja').includes(query);
   });
   if (category === 'inbox' && $('sort').value === 'updated') return list.sort((a,b) => String(b.share.importedAt).localeCompare(String(a.share.importedAt)));
   return list.sort((a,b) => $('sort').value === 'title' ? a.title.localeCompare(b.title,'ja') : $('sort').value === 'number' ? String(a.number).localeCompare(String(b.number),'ja',{ numeric:true }) : b.updatedAt - a.updatedAt);
 }
-// 今のページに出すフォルダーとスライド（フォルダーが先）。
 function pageItems() {
-  const allFolders = visibleFolders(), allLectures = filteredLectures(), total = allFolders.length + allLectures.length, pages = Math.max(1, Math.ceil(total / PAGE_SIZE));
+  const allLectures = filteredLectures(), total = allLectures.length, pages = Math.max(1, Math.ceil(total / PAGE_SIZE));
   page = Math.min(Math.max(1, page), pages);
-  const start = (page - 1) * PAGE_SIZE, end = start + PAGE_SIZE;
-  return { folders: allFolders.slice(start, end), lectures: allLectures.slice(Math.max(0, start - allFolders.length), Math.max(0, end - allFolders.length)), allFolders, allLectures, total, pages, start };
+  const start = (page - 1) * PAGE_SIZE;
+  return { lectures: allLectures.slice(start, start + PAGE_SIZE), total, pages, start };
 }
-function goToPage(next) { page = next; renderLectures(); document.querySelector('main').scrollTop = 0; }
+function goToPage(next) { page = next; renderLectures(); main.scrollTop = 0; saveHistory(); }
 function renderPager({ total, pages, start }) {
   $('pager').hidden = pages <= 1; if (pages <= 1) return;
   $('pager-range').textContent = `${start + 1}–${Math.min(start + PAGE_SIZE, total)}件目 / ${total}件`;
@@ -205,16 +319,28 @@ function renderPager({ total, pages, start }) {
   $('pager-pages').replaceChildren(button('‹ 前へ', page - 1, { aria: '前のページ' }), ...numbers, button('次へ ›', page + 1, { aria: '次のページ' }));
 }
 function renderLectures() {
-  if(category==='trash'){$('pager').hidden=true;renderTrash();return;}
-  const info = pageItems(), { lectures, folders } = info; $('lecture-list').replaceChildren(...folders.map(folderRow));
-  for (const item of lectures) {
+  if (category === 'trash') {
+    renderFolders([], 0);
+    $('search-everywhere').hidden = true;
+    $('pager').hidden = true;
+    renderTrash();
+    return;
+  }
+  const info = pageItems(), folders = visibleFolders();
+  renderFolders(folders, info.total);
+  $('lecture-list').replaceChildren();
+  for (const item of info.lectures) {
     const tr = make('tr'); attachDrag(tr,{lectures:[item.name],folders:[]});tr.dataset.lecture = item.name; tr.dataset.current = String(item.name === openedLecture);
     const checkCell = make('td','check-cell'), check = make('input'); check.type = 'checkbox'; check.checked = selected.has(item.name); check.setAttribute('aria-label', `${item.title}を選択`);
     check.addEventListener('change', () => { if (check.checked) selected.add(item.name); else selected.delete(item.name); renderSelection(); }); checkCell.append(check);
     const htmlDeck = item.format === 'html', playUrl = htmlDeck ? `/html-slides?name=${encodeURIComponent(item.name)}` : `/?lecture=${encodeURIComponent(item.name)}`;
-    const title = make('td','lecture-title-cell'), link = make('a','lecture-title-link', item.title); link.href = htmlDeck ? playUrl : `/editor?lecture=${encodeURIComponent(item.name)}`; link.title = item.description || item.title;
+    const title = make('td','lecture-title-cell'), link = make('a','lecture-title-link', item.title);
+    const editUrl = `/editor?lecture=${encodeURIComponent(item.name)}`;
+    if (htmlDeck) link.href = playUrl;
+    else bindLectureLink(link, editUrl, item.name);
+    link.title = item.description || item.title;
     const meta = make('div','lecture-meta');
-    if (item.number) meta.append(make('span','',`#${String(item.number).padStart(2,'0')}`));
+    if (item.number) meta.append(make('span','lecture-number',`#${String(item.number).padStart(2,'0')}`));
     if (item.demo) meta.append(make('span','','動作確認デモ'));
     if (htmlDeck) meta.append(make('span','','HTMLスライド'));
     if (item.share) { const from = make('span','share-mark',`受け取り：${item.share.author || '送り主不明'} · v${item.share.revision}`); from.title = `共有ID ${item.share.id}（${new Date(item.share.importedAt).toLocaleString('ja-JP')} に取り込み）`; meta.append(from); }
@@ -223,21 +349,43 @@ function renderLectures() {
     const place = make('td','location-cell'), cat = make('strong'), dot = make('span','category-dot'); color(dot,item.category);
     cat.append(dot,document.createTextNode(categoryInfo(item.category)?.name ?? 'カテゴリ未設定')); place.append(cat, make('span','',item.folderPath || 'カテゴリ直下'));
     const pages = make('td','pages-column',`${item.slides}枚`), date = make('td','date-column',new Date(category === 'inbox' ? item.share.importedAt : item.updatedAt).toLocaleDateString('ja-JP'));
-    const actions = make('td'), buttons = make('div','row-actions');
-    const play = make('a','','再生'); play.href = playUrl;
-    const edit = make('a','','編集'); edit.href = `/editor?lecture=${encodeURIComponent(item.name)}`;
+    const actions = make('td','slide-row-actions'), buttons = make('div','row-actions');
+    const play = make('a','','再生'), edit = make('a','edit-action','編集');
+    if (htmlDeck) play.href = playUrl;
+    else {
+      bindLectureLink(play, playUrl, item.name);
+      bindLectureLink(edit, editUrl, item.name);
+    }
     const move = make('button','','整理'); move.dataset.move = item.name; move.setAttribute('aria-label',`${item.title}の移動先を変更`); move.addEventListener('click',()=>openMove([item.name]));
     const share = make('button','','共有'); share.setAttribute('aria-label',`${item.title}を共有ファイル（ZIP）に書き出す`); share.title = '共有ファイル（ZIP）に書き出して、ほかのSAKUSURAへ渡す'; share.addEventListener('click',()=>openShareExport({ kind: 'lecture', name: item.name, title: item.title, format: item.format, share: item.share }));
     buttons.append(play); if (!htmlDeck) buttons.append(edit); buttons.append(move, share); actions.append(buttons); tr.append(checkCell,title,place,pages,date,actions); $('lecture-list').append(tr);
   }
-  $('result-count').textContent = info.allFolders.length ? `フォルダー ${info.allFolders.length}個 · スライド ${info.allLectures.length}件` : `${info.allLectures.length}件`; $('empty-state').hidden = !!info.total;
-  renderPager(info); renderSelection();
+  const searching = !!$('search').value.trim();
+  $('result-count').textContent = `${info.total}件`;
+  $('empty-state').hidden = !!info.total;
+  $('empty-title').textContent = searching ? 'スライドが見つかりません' : category === 'inbox' ? '共有で受け取ったスライドはありません' : 'この場所にスライドはありません';
+  if (searching) {
+    $('empty-description').textContent = searchScopes().length > 1 ? '検索語か検索範囲を変更してください。' : '検索語を変更してください。';
+  } else if (category === 'inbox') {
+    $('empty-description').textContent = '「取り込む」から共有ファイル（ZIP）を選ぶと、ここに届きます。「整理」で自分のカテゴリ・フォルダーへ移すと、ここから外れます。';
+  } else {
+    $('empty-description').textContent = folders.length ? '上のフォルダーを開いてスライドを探せます。' : '別のカテゴリやフォルダーを開いてください。';
+  }
+  $('search-everywhere').hidden = !searching || !!info.total || searchScope === 'all';
+  renderPager(info); renderSelection(info.lectures, folders);
 }
-function renderSelection() {
-  const trash=category==='trash',shown=trash?null:pageItems(),visible=trash?filteredTrash():shown.lectures,folders=trash?[]:shown.folders;
-  const checked=trash?visible.filter(item=>selectedTrash.has(item.id)).length:visible.filter(item=>selected.has(item.name)).length+folders.filter(item=>selectedFolders.has(item.id)).length;
-  const total=visible.length+folders.length,count=trash?selectedTrash.size:selected.size+selectedFolders.size;
-  $('select-all').checked=!!total&&checked===total;$('select-all').indeterminate=checked>0&&checked<total;$('select-all').disabled=!total;
+function updateSelectAll(id, total, checked) {
+  const check = $(id);
+  check.checked = total > 0 && checked === total;
+  check.indeterminate = checked > 0 && checked < total;
+  check.disabled = !total;
+}
+function renderSelection(visible = category === 'trash' ? filteredTrash() : pageItems().lectures, folders = visibleFolders()) {
+  const trash = category === 'trash';
+  const checked = trash ? visible.filter(item => selectedTrash.has(item.id)).length : visible.filter(item => selected.has(item.name)).length;
+  const count = trash ? selectedTrash.size : selected.size + selectedFolders.size;
+  updateSelectAll('select-all', visible.length, checked);
+  updateSelectAll('select-all-folders', folders.length, folders.filter(item => selectedFolders.has(item.id)).length);
   $('selection-actions').hidden=!count;$('selection-count').textContent=`${count}件を選択中`;
   $('move-selected').hidden=trash;$('delete-selected').hidden=trash;$('restore-selected').hidden=!trash;
   const categories=new Set([...data.lectures.filter(item=>selected.has(item.name)).map(item=>item.category),...data.folders.filter(item=>selectedFolders.has(item.id)).map(item=>item.category)]);
@@ -249,16 +397,20 @@ function render() {
   $('rename-folder').hidden = !folder;
   $('delete-folder').hidden = !folder; $('new-folder').hidden=SPECIAL_VIEWS.includes(category)&&category!=='all';
   $('location-heading').textContent=category==='trash'?'元のカテゴリ':'保存場所';$('content-heading').textContent=category==='trash'?'内容':'枚数';$('date-heading').textContent=category==='trash'?'削除日':category==='inbox'?'受け取り日':'更新日';
-  $('empty-title').textContent=category==='trash'?'ごみ箱は空です':category==='inbox'?'共有で受け取ったスライドはありません':'スライドが見つかりません';$('empty-description').textContent=category==='trash'?'削除したスライド・フォルダーはここから復元できます。':category==='inbox'?'「取り込む」から共有ファイル（ZIP）を選ぶと、ここに届きます。「整理」で自分のカテゴリ・フォルダーへ移すと、ここから外れます。':'検索条件を変えるか、別のカテゴリ・フォルダーを開いてください。';
+  $('select-all').setAttribute('aria-label', category === 'trash' ? '表示中の復元対象をすべて選択' : 'このページのスライドをすべて選択');
   $('total-count').textContent = `スライド ${data.lectures.length}件 · フォルダー ${data.folders.length}個`;
   const opened = data.lectures.find(item=>item.name===openedLecture);
   $('return-link').hidden=!data.lectures.length;
   // メインメニューの「編集」：開いていたスライドがあれば、そのスライドの編集へ戻る。
-  $('return-link').href = opened ? `/editor?lecture=${encodeURIComponent(opened.name)}` : '/editor';
+  const returnLink = $('return-link'), playLink = $('nav-play-link');
+  if (opened) bindLectureLink(returnLink, `/editor?lecture=${encodeURIComponent(opened.name)}`, opened.name);
+  else { returnLink.href = '/editor'; returnLink.onclick = null; }
   $('return-link').title = opened ? `開いていたスライド（${opened.title}）の編集へ戻る` : '編集画面を開く';
   // メインメニューの「再生」：開いていたスライドがあればその再生画面、なければ最近更新したスライド。
-  if ($('nav-play-link')) { $('nav-play-link').href = opened ? (opened.format === 'html' ? `/html-slides?name=${encodeURIComponent(opened.name)}` : `/?lecture=${encodeURIComponent(opened.name)}`) : '/player'; $('nav-play-link').title = opened ? `開いていたスライド（${opened.title}）を再生` : '再生画面を開く'; }
-  renderTabs(); renderTree(); renderBreadcrumbs(); renderLectures();
+  if (opened && opened.format !== 'html') bindLectureLink(playLink, `/?lecture=${encodeURIComponent(opened.name)}`, opened.name);
+  else { playLink.href = opened ? `/html-slides?name=${encodeURIComponent(opened.name)}` : '/player'; playLink.onclick = null; }
+  playLink.title = opened ? `開いていたスライド（${opened.title}）を再生` : '再生画面を開く';
+  renderTabs(); renderTree(); renderBreadcrumbs(); renderSearchScope(); renderLectures();
 }
 function setBusy(value) { busy = value; for (const id of ['folder-submit','move-submit','delete-submit','new-folder','rename-folder','delete-folder','move-selected','delete-selected','restore-selected','refresh']) $(id).disabled = value; }
 async function change(body) {
@@ -334,7 +486,10 @@ function renderTrash(){
     const actions=make('td'),restore=make('button','restore-button','復元する');restore.addEventListener('click',()=>restoreItems([batch.id]));actions.append(restore);
     tr.append(checkCell,title,place,contents,date,actions);$('lecture-list').append(tr);
   }
-  $('result-count').textContent=`${list.length}件`;$('empty-state').hidden=!!list.length;renderSelection();
+  const searching = !!$('search').value.trim();
+  $('empty-title').textContent = searching ? 'ごみ箱に該当する項目がありません' : 'ごみ箱は空です';
+  $('empty-description').textContent = searching ? '検索語を変更してください。' : '削除したスライド・フォルダーはここから復元できます。';
+  $('result-count').textContent=`${list.length}件`;$('empty-state').hidden=!!list.length;renderSelection(list, []);
 }
 async function restoreItems(ids){
   if(busy||!ids.length)return;
@@ -372,56 +527,103 @@ function attachDrop(element,targetOf){
     clearSelection();render();$('library-status').textContent='ドラッグした項目を移動しました。';
   });
 }
-document.addEventListener('dragend',clearDrag);
-document.addEventListener('keydown',event=>{if(event.key==='Delete'&&category!=='trash'&&!event.target.matches('input,textarea,select')&&!document.querySelector('dialog[open]')){event.preventDefault();openDelete({lectures:[...selected],folders:[...selectedFolders]});}});
-$('new-folder').addEventListener('click',()=>openFolderDialog());$('rename-folder').addEventListener('click',()=>openFolderDialog(true));
-$('delete-folder').addEventListener('click',()=>{if(currentFolder())openDelete({lectures:[],folders:[folderId]});});
-$('delete-selected').addEventListener('click',()=>openDelete({lectures:[...selected],folders:[...selectedFolders]}));
-$('delete-submit').addEventListener('click',async()=>{
-  if(!deleting||busy)return;
-  const result=await change({op:'trash',...deleting});if(!result)return;
-  $('delete-dialog').close();clearSelection();
-  if(folderId&&!getFolder(folderId))navigate(category,null);else render();
-  $('library-status').textContent='選択した項目をごみ箱に移動しました。';deleting=null;
-});
-$('folder-category').addEventListener('change',()=>fillParents($('folder-category').value));
-$('folder-form').addEventListener('submit',async event=>{
-  event.preventDefault(); if (busy) return;
-  const name=$('folder-name').value, nextCategory=$('folder-category').value, parent=$('folder-parent').value||null;
-  const result=await change(folderMode==='rename'?{op:'rename',id:renameId,name}:{op:'create',name,category:nextCategory,parentId:parent});
-  if (!result) return;
-  $('folder-dialog').close();
-  if (folderMode==='create') navigate(nextCategory,parent); else render();
-  $('library-status').textContent=folderMode==='create'?`「${name.trim()}」を作成しました。`:'フォルダー名を変更しました。';
-});
-$('move-form').addEventListener('submit',async event=>{
-  event.preventDefault(); if (busy) return;
-  const count=moving.length+movingFolders.length;
-  const body=movingFolders.length?{op:'move',lectures:moving,folders:movingFolders,category:movingCategory,folderId:$('move-target').value||null}:{op:'assign',lectures:moving,folderId:$('move-target').value||null};
-  if (!await change(body)) return;
-  $('move-dialog').close();clearSelection(); render(); $('library-status').textContent=`${count}件を移動しました。`;
-});
-for (const button of document.querySelectorAll('[data-close]')) button.addEventListener('click',()=>{if(!busy)$(button.dataset.close).close();});
-for (const dialog of document.querySelectorAll('dialog')) dialog.addEventListener('cancel',event=>{if(busy)event.preventDefault();});
-$('search').addEventListener('input',()=>{ page=1; clearSelection(); renderTree(); renderBreadcrumbs(); renderLectures(); }); $('sort').addEventListener('change',()=>{page=1;renderLectures();});$('refresh').addEventListener('click',async()=>{setBusy(true);showError();try{await refresh();$('library-status').textContent='一覧を更新しました。';}catch(error){showError(error.message);}finally{setBusy(false);}});
-$('select-all').addEventListener('change',event=>{
-  if(category==='trash'){for(const item of filteredTrash()){if(event.target.checked)selectedTrash.add(item.id);else selectedTrash.delete(item.id);}}
-  else{const shown=pageItems();for(const item of shown.lectures){if(event.target.checked)selected.add(item.name);else selected.delete(item.name);}for(const item of shown.folders){if(event.target.checked)selectedFolders.add(item.id);else selectedFolders.delete(item.id);}}
-  renderTree();renderLectures();
-});
-$('clear-selection').addEventListener('click',()=>{clearSelection();renderTree();renderLectures();});$('move-selected').addEventListener('click',()=>openMove([...selected],[...selectedFolders]));
-$('restore-selected').addEventListener('click',()=>restoreItems([...selectedTrash]));
-window.addEventListener('popstate',()=>{if(data){readLocation();reveal();clearSelection();$('search').value='';render();}});
-window.addEventListener('storage',event=>{if(event.key==='sakusura-ui-settings'){applyDensity();return;}if(event.key==='sakusura-library-updated'&&!busy&&!dragging&&!document.querySelector('dialog[open]'))void refresh().catch(error=>showError(error.message));});
-$('sort').value=readSettings().librarySort;applyDensity();
-setupShare({
-  importButton: $('share-import'), fileInput: $('share-file'), refresh, showError,
-  status: (text, isError = false) => { if (isError) showError(text); else $('library-status').textContent = text; },
-  onLectureImported: () => navigate('inbox'),
-});
-try {
-  data=await request('/api/library');readLocation();reveal();
-  // 編集画面から戻ったときは、開いていたスライドのあるページを出す。
-  if(openedLecture&&category!=='trash'){const index=visibleFolders().length+filteredLectures().findIndex(item=>item.name===openedLecture);if(index>=visibleFolders().length)page=Math.floor(index/PAGE_SIZE)+1;}
-  render();
-} catch(error){showError(error.message);}
+if (new URLSearchParams(location.search).get('view') === 'reports') {
+  $('show-reports').setAttribute('aria-current', 'page');
+  $('show-slides').removeAttribute('aria-current');
+  for (const id of ['slide-actions', 'slide-section', 'slide-summary', 'slide-folders']) $(id).hidden = true;
+  $('report-actions').hidden = $('report-section').hidden = false;
+  main.parentElement.classList.add('reports-mode');
+  document.title = 'レポートライブラリ | SAKUSURA';
+  try {
+    const saved = JSON.parse(sessionStorage.getItem(SLIDE_VIEW_KEY));
+    if (saved) {
+      const url = new URL('/library?from=reports', location.origin);
+      if (saved.lecture) url.searchParams.set('lecture', saved.lecture);
+      $('show-slides').href = url;
+    }
+  } catch {}
+  const { setupReports } = await import('./library-reports.js');
+  await setupReports({ request, showError });
+} else {
+  $('show-reports').addEventListener('click', () => {
+    if (!data) return;
+    saveHistory();
+    try { sessionStorage.setItem(SLIDE_VIEW_KEY, JSON.stringify({ lecture: openedLecture, view: viewState() })); } catch {}
+  });
+  document.addEventListener('dragend',clearDrag);
+  document.addEventListener('keydown',event=>{if(event.key==='Delete'&&category!=='trash'&&!event.target.matches('input,textarea,select')&&!document.querySelector('dialog[open]')){event.preventDefault();openDelete({lectures:[...selected],folders:[...selectedFolders]});}});
+  $('new-folder').addEventListener('click',()=>openFolderDialog());$('rename-folder').addEventListener('click',()=>openFolderDialog(true));
+  $('delete-folder').addEventListener('click',()=>{if(currentFolder())openDelete({lectures:[],folders:[folderId]});});
+  $('delete-selected').addEventListener('click',()=>openDelete({lectures:[...selected],folders:[...selectedFolders]}));
+  $('delete-submit').addEventListener('click',async()=>{
+    if(!deleting||busy)return;
+    const result=await change({op:'trash',...deleting});if(!result)return;
+    $('delete-dialog').close();clearSelection();
+    if(folderId&&!getFolder(folderId))navigate(category,null);else render();
+    $('library-status').textContent='選択した項目をごみ箱に移動しました。';deleting=null;
+  });
+  $('folder-category').addEventListener('change',()=>fillParents($('folder-category').value));
+  $('folder-form').addEventListener('submit',async event=>{
+    event.preventDefault(); if (busy) return;
+    const name=$('folder-name').value, nextCategory=$('folder-category').value, parent=$('folder-parent').value||null;
+    const result=await change(folderMode==='rename'?{op:'rename',id:renameId,name}:{op:'create',name,category:nextCategory,parentId:parent});
+    if (!result) return;
+    $('folder-dialog').close();
+    if (folderMode==='create') navigate(nextCategory,parent); else render();
+    $('library-status').textContent=folderMode==='create'?`「${name.trim()}」を作成しました。`:'フォルダー名を変更しました。';
+  });
+  $('move-form').addEventListener('submit',async event=>{
+    event.preventDefault(); if (busy) return;
+    const count=moving.length+movingFolders.length;
+    const body=movingFolders.length?{op:'move',lectures:moving,folders:movingFolders,category:movingCategory,folderId:$('move-target').value||null}:{op:'assign',lectures:moving,folderId:$('move-target').value||null};
+    if (!await change(body)) return;
+    $('move-dialog').close();clearSelection(); render(); $('library-status').textContent=`${count}件を移動しました。`;
+  });
+  for (const button of document.querySelectorAll('[data-close]')) button.addEventListener('click',()=>{if(!busy)$(button.dataset.close).close();});
+  for (const dialog of document.querySelectorAll('dialog')) dialog.addEventListener('cancel',event=>{if(busy)event.preventDefault();});
+  function updateSearch() {
+    if (!data) return;
+    page = 1; clearSelection(); renderTree(); renderBreadcrumbs(); renderLectures(); saveHistory();
+  }
+  $('search').addEventListener('input', updateSearch);
+  $('search-scope').addEventListener('change', event => { searchScope = event.target.value; updateSearch(); });
+  $('search-everywhere').addEventListener('click', () => {
+    searchScope = 'all'; renderSearchScope(); $('search-scope').focus(); updateSearch();
+  });
+  $('folder-list-toggle').addEventListener('click', event => {
+    foldersOpen = event.currentTarget.getAttribute('aria-expanded') !== 'true';
+    renderFolders(visibleFolders(), filteredLectures().length);
+    renderSelection(); saveHistory();
+  });
+  $('sort').addEventListener('change', () => { if (data) goToPage(1); });
+  $('refresh').addEventListener('click',async()=>{setBusy(true);showError();try{await refresh();$('library-status').textContent='一覧を更新しました。';}catch(error){showError(error.message);}finally{setBusy(false);}});
+  $('select-all').addEventListener('change',event=>{
+    if(category==='trash'){for(const item of filteredTrash()){if(event.target.checked)selectedTrash.add(item.id);else selectedTrash.delete(item.id);}}
+    else{for(const item of pageItems().lectures){if(event.target.checked)selected.add(item.name);else selected.delete(item.name);}}
+    renderLectures();
+  });
+  $('select-all-folders').addEventListener('change', event => {
+    const folders = visibleFolders();
+    for (const item of folders) {
+      if (event.target.checked) selectedFolders.add(item.id);
+      else selectedFolders.delete(item.id);
+    }
+    renderTree();renderLectures();
+  });
+  $('clear-selection').addEventListener('click',()=>{clearSelection();renderTree();renderLectures();});$('move-selected').addEventListener('click',()=>openMove([...selected],[...selectedFolders]));
+  $('restore-selected').addEventListener('click',()=>restoreItems([...selectedTrash]));
+  window.addEventListener('popstate', () => { if (data) { showError(); $('library-status').textContent = ''; restoreView(); } });
+  window.addEventListener('pagehide', saveHistory);
+  main.addEventListener('scrollend', saveHistory);
+  window.addEventListener('storage',event=>{if(event.key==='sakusura-ui-settings'){applyDensity();return;}if(event.key==='sakusura-library-updated'&&!busy&&!dragging&&!document.querySelector('dialog[open]'))void refresh().catch(error=>showError(error.message));});
+  $('sort').value=readSettings().librarySort;applyDensity();
+  setupShare({
+    importButton: $('share-import'), fileInput: $('share-file'), refresh, showError,
+    status: (text, isError = false) => { if (isError) showError(text); else $('library-status').textContent = text; },
+    onLectureImported: () => navigate('inbox'),
+  });
+  try {
+    data = await request('/api/library');
+    restoreView();
+  } catch(error){showError(error.message);}
+}

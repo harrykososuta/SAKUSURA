@@ -5,7 +5,7 @@ import { renderSlide, renderShapes } from './slide-view.js';
 import { applyPlacement } from './placement.js';
 import { cueState, formatTime, plainText, validateLecture, validateDeckStructure, withSlideId, withInsertedAppearance, imageFileOf, blockImagesOf } from './core.js';
 import { SHAPE_KINDS, SHAPE_COLORS, SHAPES_MAX, newShape, shapeName } from './shapes.js';
-import { readSettings } from './settings.js';
+import { AUDIO_VIEW_KEY, readAudioCollapsed, readSettings } from './settings.js';
 import { standardDesign } from './design-theme.js';
 import { initEditorHistory } from './editor-history.js';
 import { initEditorImages } from './editor-images.js';
@@ -13,7 +13,8 @@ import { restoreLectureVersion } from './history-data.js';
 import { initEditorAnimation } from './editor-animation.js';
 import { applyMotion } from './motion.js';
 import { documentCueTargets } from './document-layout.js';
-import { withoutSlideElement } from './editor-elements.js';
+import { canvasLayerKeys, canvasLayerOrder, duplicateCanvasElements, moveCanvasLayers, withoutSlideElement } from './editor-elements.js';
+import { FORMAT_FIELDS, fieldsForElement, textElements, validFormatValue } from './formatting.js';
 
 const $ = id => document.getElementById(id);
 const stage = $('stage');
@@ -22,6 +23,10 @@ const lectureBrowser = initLectureBrowser({ select: $('lecture-select') });
 $('snap').checked = readSettings().snap;
 const labels = { title: 'サムネイル', agenda: 'アジェンダ', statement: '要点', flow: 'フロー図', figure: '図と要点', steps: '段階', compare: '比較', table: '表', chat: 'チャット', bars: '棒グラフ', code: 'コード', timeline: '年表', cycle: '輪の図', stack: '層の図', message: '一文', takehome: 'Take Home Message', document: '自由レイアウト' };
 let lecture, payload, revision, saved = '', name = '', index = 0, selected = '', scale = 1;
+const launchParams = new URLSearchParams(location.search);
+const starterName = launchParams.get('from') === 'home-start' ? launchParams.get('lecture') : null;
+let selectedKeys = new Set();
+const formatControls = [];
 let undoStack = [], redoStack = [], inputGroup = null, saving = false, loading = false, loadingId = 0, gesture = null, inline = null;
 let pendingLecture = null, time = 0;
 // スライド一覧の複数選択（Ctrl・Shift＋クリック）と、挿入・貼り付けしたスライドの元。
@@ -57,10 +62,20 @@ media.preload = 'metadata';
 const serialize = () => JSON.stringify(lecture);
 const dirty = () => !!lecture && serialize() !== saved;
 const slide = () => lecture.slides[index];
+const UNTITLED_SLIDE = '無題のスライド';
 const shapeAt = key => slide().shapes?.find(s => `shape:${s.id}` === key);
-const elementName = key => key === 'title' ? '見出し' : key === 'note' ? 'まとめの一文' : key === 'image' ? '画像' : shapeAt(key) ? `追加 · ${shapeName(shapeAt(key))}` : `本文 ${Math.max(0, slide().blocks.findIndex(b => `block:${b.id}` === key)) + 1}`;
+function elementName(key) {
+  if (key === 'title') return '見出し';
+  if (key === 'note') return 'まとめの一文';
+  if (key === 'image') return '画像';
+  const shape = shapeAt(key);
+  if (shape) return `追加 · ${shapeName(shape)}`;
+  const blockIndex = slide().blocks.findIndex(block => `block:${block.id}` === key);
+  return slide().layout === 'document' && slide().blocks[blockIndex]?.image ? '画像' : `本文 ${Math.max(0, blockIndex) + 1}`;
+}
 const selectedElement = () => [...stage.querySelectorAll('[data-element]')].find(el => el.dataset.element === selected);
 const currentBlock = () => slide().blocks.find(b => `block:${b.id}` === selected);
+const documentImageSelected = () => slide().layout === 'document' && !!currentBlock()?.image;
 // 追加した図形・文字は絶対座標（x・y・幅・高さ）を図形自身に持つ。それ以外は placement（標準配置からの移動量）。
 const currentShape = () => shapeAt(selected);
 function showError(message = '') { $('editor-error').textContent = message; $('editor-error').hidden = !message; }
@@ -76,6 +91,7 @@ function mutate(fn, group = null) {
 function updateState(message) {
   const changed = dirty();
   $('save').disabled = !lecture || !changed || saving || loading || ttsPreparing || activeJob?.state === 'running';
+  $('starter-preview').disabled = !lecture || saving || loading || ttsPreparing || activeJob?.state === 'running';
   $('undo').disabled = !undoStack.length || saving || loading;
   $('redo').disabled = !redoStack.length || saving || loading;
   syncElementDelete();
@@ -86,6 +102,7 @@ function updateState(message) {
   $('tts-prepare').disabled = !lecture || loading || saving || ttsPreparing || activeJob?.state === 'running';
   $('tts-scope').disabled = $('tts-prepare').disabled;
   $('slide-insert').disabled = !lecture || loading || saving;
+  $('slide-blank').disabled = !lecture || featureBusy();
   $('version-history') && ($('version-history').disabled = !lecture || loading || saving || ttsPreparing || activeJob?.state === 'running');
   imageEditor?.sync();
   document.title = `${changed ? '● ' : ''}${lecture?.title ?? 'スライド編集'} | SAKUSURA`;
@@ -118,14 +135,15 @@ $('zoom-out').addEventListener('click', () => setZoom([...ZOOM_STEPS].reverse().
 $('canvas-area').addEventListener('wheel', event => { if (!event.ctrlKey && !event.metaKey) return; event.preventDefault(); setZoom(scale * (event.deltaY < 0 ? 1.1 : 1 / 1.1)); }, { passive: false });
 
 // ナレーション欄の開閉は講義データに含めず、このブラウザの表示設定として保存する。
-const audioKey = 'sakusura-editor-audio-collapsed';
 function setAudioCollapsed(collapsed, remember = true) {
   $('audio-body').hidden = collapsed; $('audio-toggle').setAttribute('aria-expanded', String(!collapsed));
-  $('audio-toggle').firstElementChild.textContent = collapsed ? '原稿を開く' : '原稿をたたむ';
-  if (remember) try { localStorage.setItem(audioKey, collapsed ? '1' : ''); } catch {}
+  if (remember) try { localStorage.setItem(AUDIO_VIEW_KEY, collapsed ? '1' : ''); } catch {}
 }
 $('audio-toggle').addEventListener('click', () => setAudioCollapsed(!$('audio-body').hidden));
-try { if (localStorage.getItem(audioKey) === '1') setAudioCollapsed(true, false); } catch { /* 保存不可でも開閉は可能。 */ }
+setAudioCollapsed(readAudioCollapsed(), false);
+window.addEventListener('storage', event => {
+  if (event.key === AUDIO_VIEW_KEY || event.key === null) setAudioCollapsed(readAudioCollapsed(), false);
+});
 
 // 左（スライド一覧）と右（編集パネル／AIアシスタント）の幅。講義データに含めず、このブラウザの表示設定として保存する。
 // sign：つまみを右へ動かしたときに広がるなら 1（左の一覧）、狭まるなら -1（右のパネル）。
@@ -231,7 +249,7 @@ const AUTO_TEXTS = [
   ['#slide-number', 'ページ番号は、スライドの順番から自動で振られます。'],
   ['.section-number', '見出しの通し番号は、本編のスライドの順番から自動で振られます。'],
   ['.block-index', '項目の番号（01, 02 …）は、項目の並び順から自動で振られます。'],
-  ['.category-tag', 'カテゴリ名は、講義全体の設定の「カテゴリ」で切り替えます。', { label: 'カテゴリを選ぶ', run: () => { $('category-select').scrollIntoView({ block: 'center' }); $('category-select').focus(); } }]];
+  ['.category-tag', 'カテゴリ名は、講義全体の設定の「カテゴリ」で切り替えます。', { label: 'カテゴリを選ぶ', run: () => { $('lecture-settings').open = true; $('category-select').scrollIntoView({ block: 'center' }); $('category-select').focus(); } }]];
 function markTexts() {
   const mark = (node, path) => { if (node) node.dataset.edit = path; };
   mark(stage.querySelector('.heading-text'), 'slide.title'); mark($('eyebrow'), 'slide.eyebrow'); mark($('brand'), 'lecture.brand');
@@ -291,24 +309,66 @@ function updateVisibility() {
   if ($('cue-preview').checked) applyMotion(stage, lecture, slide(), time, duration(), { frames: true });
 }
 function select(key, focus = false) {
-  selected = key; inputGroup = null; renderProperties(); updateSelectionBox();
+  selectElements(key ? [key] : [], focus);
+}
+function selectElements(keys, focus = false) {
+  const next = [...new Set(keys)];
+  if (next.length !== selectedKeys.size || next.some(key => !selectedKeys.has(key))) $('properties-panel').scrollTop = 0;
+  selectedKeys = new Set(next);
+  selected = next.at(-1) ?? '';
+  inputGroup = null; renderProperties(); updateSelectionBox();
   syncElementDelete();
   if (focus) $('stage-shell').focus({ preventScroll: true });
 }
+function elementRects(keys = selectedKeys) {
+  const base = stage.getBoundingClientRect();
+  return [...stage.querySelectorAll('[data-element]')]
+    .filter(el => keys.has(el.dataset.element) && el.getClientRects().length)
+    .map(el => {
+      const rect = el.getBoundingClientRect(), key = el.dataset.element;
+      return { key, left: (rect.left - base.left) / scale, top: (rect.top - base.top) / scale,
+        right: (rect.right - base.left) / scale, bottom: (rect.bottom - base.top) / scale };
+    });
+}
+function enclosingRect(rects) {
+  return {
+    left: Math.min(...rects.map(rect => rect.left)), top: Math.min(...rects.map(rect => rect.top)),
+    right: Math.max(...rects.map(rect => rect.right)), bottom: Math.max(...rects.map(rect => rect.bottom)),
+  };
+}
 function updateSelectionBox() {
-  const el = selectedElement();
-  $('selection-box').hidden = !el || !!inline;
-  if (!el) return;
-  const r = el.getBoundingClientRect(), base = $('stage-shell').getBoundingClientRect();
-  Object.assign($('selection-box').style, { left: `${r.left - base.left}px`, top: `${r.top - base.top}px`, width: `${r.width}px`, height: `${r.height}px` });
-  $('selection-caption').textContent = elementName(selected);
+  const rects = elementRects();
+  const box = $('selection-box'), members = $('selection-members');
+  box.hidden = !!inline || !rects.length;
+  members.replaceChildren();
+  if (box.hidden) return;
+  const stageRect = stage.getBoundingClientRect(), shell = $('stage-shell').getBoundingClientRect();
+  const place = (node, rect) => Object.assign(node.style, {
+    left: `${stageRect.left - shell.left + rect.left * scale}px`, top: `${stageRect.top - shell.top + rect.top * scale}px`,
+    width: `${(rect.right - rect.left) * scale}px`, height: `${(rect.bottom - rect.top) * scale}px`,
+  });
+  const multiple = selectedKeys.size > 1;
+  box.classList.toggle('is-group', multiple);
+  $('resize-handle').hidden = multiple;
+  place(box, enclosingRect(rects));
+  if (multiple) {
+    for (const rect of rects) {
+      const outline = document.createElement('span');
+      place(outline, rect); members.append(outline);
+    }
+  }
+  $('selection-caption').textContent = multiple ? `${selectedKeys.size}個の要素` : elementName(selected);
 }
 function textField(label, value, key, owner) {
   const field = document.createElement('label'); field.className = 'field'; field.textContent = label;
-  const input = document.createElement('textarea'); input.rows = key === 'text' || key === 'title' ? 3 : 2; input.value = value ?? ''; input.dataset.field = key;
+  const input = document.createElement('textarea'), primary = ['text', 'title', 'note'].includes(key);
+  input.rows = primary ? 5 : 2;
+  input.toggleAttribute('data-primary', primary);
+  input.value = value ?? ''; input.dataset.field = key;
   input.addEventListener('input', () => mutate(() => { owner()[key] = input.value; }, input));
   field.append(input); $('text-fields').append(field);
 }
+$('image-replace').addEventListener('click', () => imageEditor.open());
 function renderProperties() {
   syncElementDelete();
   animationEditor?.sync();
@@ -321,35 +381,59 @@ function renderProperties() {
   $('category-select').value = lecture.category ?? '';
   $('motion-select').value = lecture.motion ?? '';
   if (document.activeElement !== $('number-input')) $('number-input').value = lecture.number ?? '';
-  $('element-select').replaceChildren();
-  const options = [['', '文字・画像を選択'], ['title', '見出し'], ...slide().blocks.map((b, i) => [`block:${b.id}`, `本文 ${i + 1} · ${plainText(b.label || b.text).slice(0, 12)}`]), ...(slide().note ? [['note', 'まとめの一文']] : []), ...(slide().image ? [['image', '画像']] : []), ...(slide().shapes ?? []).map(s => [`shape:${s.id}`, `追加 · ${shapeName(s)}`])];
-  for (const [key, label] of options) { const option = document.createElement('option'); option.value = key; option.textContent = label; $('element-select').append(option); }
-  $('element-select').value = selected;
-  $('properties-empty').hidden = !!selected; $('element-properties').hidden = !selected; $('text-fields').replaceChildren();
-  if (!selected) return;
-  const shape = currentShape();
-  $('shape-fields').hidden = !shape; $('reset-position').hidden = !!shape;
+  const freeform = slide().document?.freeform === true;
+  $('freeform-title-field').hidden = !freeform;
+  if (freeform && document.activeElement !== $('freeform-title')) $('freeform-title').value = slide().title;
+  const multiple = selectedKeys.size > 1;
+  const options = [['', multiple ? `${selectedKeys.size}個の要素を選択中` : '要素を選択']];
+  if (!freeform || stage.querySelector('[data-element="title"]')) options.push(['title', '見出し']);
+  for (const [i, block] of slide().blocks.entries()) {
+    const key = `block:${block.id}`;
+    const isImage = slide().layout === 'document' && block.image;
+    const description = isImage ? block.image.alt : plainText(block.label || block.text);
+    options.push([key, `${isImage ? '画像' : `本文 ${i + 1}`}${description ? ` — ${description.slice(0, 24)}` : ''}`]);
+  }
+  if (slide().note) options.push(['note', 'まとめの一文']);
+  if (slide().image) options.push(['image', '画像']);
+  for (const shape of slide().shapes ?? []) options.push([`shape:${shape.id}`, shapeName(shape)]);
+  $('element-select').replaceChildren(...options.map(([key, label]) => new Option(label, key)));
+  $('element-select').disabled = options.length === 1;
+  $('element-select').value = multiple ? '' : selected;
+  $('element-actions').hidden = !canEditCanvasLayers();
+  $('multi-properties').hidden = !multiple;
+  for (const button of $('multi-properties').querySelectorAll('[data-group-align^="space-"]')) button.disabled = selectedKeys.size < 3;
+  $('properties-empty').hidden = !!selected; $('element-properties').hidden = !selected || multiple; $('text-fields').replaceChildren();
+  $('properties-empty').textContent = freeform && options.length === 1 ? '上の「文字」や「画像」から要素を追加できます。' : 'スライド上の文字や画像を選ぶと、ここで編集できます。';
+  const selectedImage = !multiple && (selected === 'image' || documentImageSelected());
+  $('image-replace').hidden = !selectedImage;
+  const shape = multiple ? null : currentShape();
+  const shapeDimensions = $('shape-dimensions'), dimensionFields = $('dimension-fields');
+  shapeDimensions.hidden = !shape || shape.kind === 'text';
+  if (!shapeDimensions.hidden && dimensionFields.parentElement !== shapeDimensions) shapeDimensions.append(dimensionFields);
+  if (shapeDimensions.hidden && dimensionFields.parentElement === shapeDimensions) $('position-fields').after(dimensionFields);
+  syncFormattingPanel();
+  if (!selected || multiple) return;
+  $('reset-position').hidden = !!shape;
   if (shape) renderShapeFields(shape);
   if (selected === 'title') textField('見出し', slide().title, 'title', slide);
   else if (selected === 'note') textField('まとめの一文', slide().note, 'note', slide);
   else if (shape) { if (shape.kind === 'text') textField('文字', shape.text, 'text', currentShape); }
-  else if (selected === 'image') {
-    textField('画像の説明', slide().image.alt, 'alt', () => slide().image);
-    const edit = document.createElement('button'); edit.type = 'button'; edit.id = 'image-replace'; edit.textContent = '画像を差し替え・トリミング'; edit.addEventListener('click', () => imageEditor.open()); $('text-fields').append(edit);
-  } else {
+  else if (selectedImage) {
+    const owner = selected === 'image' ? () => slide().image : () => currentBlock().image;
+    textField('画像の説明', owner().alt, 'alt', owner);
+  }
+  else {
     const block = currentBlock();
-    if (slide().layout === 'document' && block.image) {
-      textField('画像の説明',block.image.alt,'alt',()=>currentBlock().image);
-      const edit=document.createElement('button');edit.type='button';edit.id='image-replace';edit.textContent='画像を差し替え・トリミング';edit.addEventListener('click',()=>imageEditor.open());$('text-fields').append(edit);
-    } else {
-      if(slide().layout!=='document')textField('小見出し', block.label, 'label', currentBlock);
-      textField('本文', block.text, 'text', currentBlock);
-      if(slide().layout!=='document')textField('補足説明', block.detail, 'detail', currentBlock);
+    textField('本文', block.text, 'text', currentBlock);
+    if (slide().layout !== 'document') {
+      textField('小見出し', block.label, 'label', currentBlock);
+      textField('補足説明', block.detail, 'detail', currentBlock);
     }
     if (slide().layout === 'code') for (const [key, label] of [['code', 'コード'], ['command', 'コマンド'], ['output', '実行結果']]) textField(label, block[key], key, currentBlock);
     for (const [i, value] of (block.cells ?? []).entries()) textField(`表の ${i + 3} 列目`, value, i, () => currentBlock().cells);
   }
-  $('height-field').hidden = selected !== 'image' && !SHAPE_KINDS[shape?.kind]?.height && !(slide().layout==='document'&&currentBlock()?.image);
+  $('height-field').hidden = selected !== 'image' && !SHAPE_KINDS[shape?.kind]?.height && !documentImageSelected();
+  $('element-width-label').textContent = SHAPE_KINDS[shape?.kind]?.angle ? '長さ（px）' : '幅（px）';
   $('position-x-label').textContent = shape ? '左端からの位置（px）' : '左右の移動（px）';
   $('position-y-label').textContent = shape ? '上端からの位置（px）' : '上下の移動（px）';
   $('geometry-note').textContent = shape ? 'スライド左上からの位置' : '元の位置からの移動量';
@@ -358,6 +442,7 @@ function renderProperties() {
     const cue = slide().cues.find(c => c.target === cueTarget());
     // 追加した図形・文字は表示タイミングが任意。未設定ならスライドの最初から表示し、最終チェックで知らせる。
     $('cue-at').value = cue?.at ?? (shape ? '' : 0); $('cue-at').max = duration(); $('cue-at').placeholder = shape ? '未設定' : '';
+    $('cue-summary').textContent = cue?.at ? `${cue.at} 秒` : '最初から';
     $('cue-state').hidden = !shape || !!cue; $('cue-clear').hidden = !shape || !cue;
   }
   updateGeometryInputs();
@@ -366,21 +451,29 @@ function renderShapeFields(shape) {
   const kind = SHAPE_KINDS[shape.kind];
   $('shape-color').replaceChildren(...kind.colors.map(color => { const option = document.createElement('option'); option.value = color; option.textContent = SHAPE_COLORS[color]; return option; }));
   $('shape-color').value = shape.color;
-  $('shape-size-field').hidden = shape.kind !== 'text'; $('shape-size').value = String(shape.size ?? 28);
-  $('shape-angle-field').hidden = !kind.angle; $('shape-angle').value = shape.angle ?? 0;
 }
 const cueTarget = () => selected === 'note' ? 'note' : currentBlock()?.id ?? currentShape()?.id;
-function geometry() { const shape = currentShape(); return shape ? { x: shape.x, y: shape.y, width: shape.width, height: shape.height } : slide().placement?.[selected] ?? {}; }
+function geometry(elementKey = selected) {
+  const shape = shapeAt(elementKey);
+  return shape ? { x: shape.x, y: shape.y, width: shape.width, height: shape.height } : slide().placement?.[elementKey] ?? {};
+}
 function updateGeometryInputs() {
   const p = geometry();
+  const defaultHeight = SHAPE_KINDS[currentShape()?.kind]?.defaultHeight;
   $('position-x').value = p.x ?? 0; $('position-y').value = p.y ?? 0;
-  $('element-width').value = p.width ?? ''; $('element-height').value = p.height ?? '';
+  for (const [key, id] of [['width', 'element-width'], ['height', 'element-height']]) {
+    const input = $(id);
+    [input.min, input.max] = geometryRange(key);
+    input.value = (key === 'height' ? p.height ?? defaultHeight : p.width) ?? '';
+  }
 }
 // keepPicked：Ctrl・Shift＋クリックで複数のスライドを選んでいるときは、選択を保ったまま表示だけを切り替える。
 function navigate(i, keepPicked = false) {
   if (!lecture || loading || gesture) return;
+  closeElementMenu();
   stopSilentMotion();
-  document.activeElement?.blur(); media.pause(); time = 0; index = i; selected = ''; inputGroup = null; hideTip();
+  document.activeElement?.blur(); media.pause(); time = 0; index = i; selected = ''; selectedKeys.clear(); inputGroup = null; hideTip();
+  $('properties-panel').scrollTop = 0;
   if (!keepPicked) { picked = new Set([slide().id]); anchor = slide().id; }
   $('narration-input').value = slide().ttsText ?? slide().narration; $('eyebrow-input').value = slide().eyebrow ?? '';
   $('display-narration-input').value = slide().narration; $('display-narration-details').open = false;
@@ -403,9 +496,11 @@ async function load(nameToLoad, { keep = false, message } = {}) {
     imports = new Map(); importImages = {}; closeSlideMenu();
     restoredAssetStates.clear();
     undoStack = []; redoStack = []; inputGroup = null; loading = false; $('external-change').hidden = true;
-    $('lecture-select').value = name; if ($('nav-play-link')) $('nav-play-link').href = `/?lecture=${encodeURIComponent(name)}`; // メインメニューの「再生」：編集中の講義を再生画面で開く
-    $('library-link').href = `/library?lecture=${encodeURIComponent(name)}`;
     const url = new URL(location.href); url.searchParams.set('lecture', name); historyReplace(url);
+    $('starter-guide').hidden = name !== starterName || url.searchParams.get('from') !== 'home-start';
+    const lectureQuery = `?lecture=${encodeURIComponent(name)}${url.searchParams.get('from') === 'library' ? '&from=library' : ''}`;
+    $('lecture-select').value = name; if ($('nav-play-link')) $('nav-play-link').href = `/${lectureQuery}`;
+    $('library-link').href = `/library${lectureQuery}`;
     navigate(position ? Math.min(position.index, lecture.slides.length - 1) : 0);
     if (position?.selected && stage.querySelector(`[data-element="${CSS.escape(position.selected)}"]`)) select(position.selected);
     resize(); void resumeTts(name);
@@ -484,6 +579,16 @@ async function save() {
   }
 }
 $('save').addEventListener('click', save);
+$('starter-guide-close').addEventListener('click', () => {
+  const url = new URL(location.href);
+  url.searchParams.delete('from');
+  historyReplace(url);
+  $('starter-guide').hidden = true;
+});
+$('starter-preview').addEventListener('click', async () => {
+  const opened = name;
+  if (await save() && name === opened && !dirty()) location.assign(`/player?lecture=${encodeURIComponent(opened)}`);
+});
 $('element-select').addEventListener('change', e => select(e.target.value));
 $('category-select').addEventListener('change', e => {
   mutate(() => { if (e.target.value) lecture.category = e.target.value; else delete lecture.category; });
@@ -514,22 +619,52 @@ function undo(redo = false) {
   to.push(serialize()); lecture = JSON.parse(from.pop()); inputGroup = null;
   const assets = restoredAssetStates.get(serialize());
   if (assets) { imports = new Map(assets.imports); importImages = { ...assets.images }; }
-  const oldSelected = selected; navigate(Math.min(index, lecture.slides.length - 1));
-  if (oldSelected === 'title' || oldSelected === 'image' && slide().image || slide().blocks.some(b => `block:${b.id}` === oldSelected) || shapeAt(oldSelected)) select(oldSelected);
+  const oldSelected = new Set(selectedKeys); navigate(Math.min(index, lecture.slides.length - 1));
+  selectElements(elementRects(oldSelected).map(rect => rect.key));
 }
 $('undo').addEventListener('click', () => undo()); $('redo').addEventListener('click', () => undo(true));
-function setPlacement(key, value) { const s = slide(); s.placement ??= {}; s.placement[selected] ??= {}; if (value === undefined) delete s.placement[selected][key]; else s.placement[selected][key] = value; }
+function setPlacement(key, value, elementKey) {
+  const s = slide();
+  if (value === undefined) {
+    const placement = s.placement?.[elementKey];
+    if (!placement) return;
+    delete placement[key];
+    if (!Object.keys(placement).length) delete s.placement[elementKey];
+    if (!Object.keys(s.placement).length) delete s.placement;
+  } else {
+    s.placement ??= {};
+    s.placement[elementKey] ??= {};
+    s.placement[elementKey][key] = value;
+  }
+}
 // 位置・大きさの入力範囲。追加した図形はスライドの内側に収まる範囲だけ。
-function geometryRange(key) {
-  const shape = currentShape();
+function geometryRange(key, elementKey = selected) {
+  const shape = shapeAt(elementKey);
   if (!shape) return { x: [-1920, 1920], y: [-1080, 1080], width: [slide().layout==='document'?4:64, 1920], height: [slide().layout==='document'?4:64, 1080] }[key];
   const kind = SHAPE_KINDS[shape.kind];
-  return { x: [0, 1920 - shape.width], y: [0, 1080 - (shape.height ?? 0)], width: [kind.width[0], 1920 - shape.x], height: [kind.height?.[0] ?? 0, 1080 - shape.y] }[key];
+  const height = shape.height ?? kind.defaultHeight ?? 0;
+  const minHeight = kind.height?.[0] ?? 0;
+  return {
+    x: [0, 1920 - shape.width], y: [0, 1080 - height], width: [kind.width[0], 1920 - shape.x],
+    height: [minHeight, Math.max(minHeight, 1080 - shape.y)],
+  }[key];
 }
-const fitRange = (key, value) => { const [min, max] = geometryRange(key); return Math.max(min, Math.min(max, Math.round(value))); };
-function setGeometry(key, value) { const shape = currentShape(); if (shape) shape[key] = value; else setPlacement(key, value); }
+const clamp = (value, [min, max]) => Math.max(min, Math.min(max, Math.round(value)));
+const fitRange = (key, value, elementKey = selected) => clamp(value, geometryRange(key, elementKey));
+function setGeometry(key, value, elementKey = selected) {
+  const shape = shapeAt(elementKey);
+  if (!shape) { setPlacement(key, value, elementKey); return; }
+  shape[key] = value;
+  // 以前の矢印は枠の高さを使わず配置できたため、下端で高さを指定したときだけ上へ収める。
+  if (key === 'height' && shape.kind === 'arrow') shape.y = Math.min(shape.y, 1080 - value);
+}
 // ドラッグ中は描き直さず、位置と大きさだけを反映する（追加した図形は層ごと描き直す）。
-function applyGeometry() { if (currentShape()) { renderShapes(stage, slide()); updateVisibility(); } else applyPlacement(stage, slide()); }
+function applyGeometry() {
+  applyPlacement(stage, slide());
+  if ([...selectedKeys].some(key => shapeAt(key))) {
+    renderShapes(stage, slide()); updateVisibility();
+  }
+}
 for (const [id, key] of [['position-x', 'x'], ['position-y', 'y'], ['element-width', 'width'], ['element-height', 'height']]) {
   $(id).addEventListener('change', e => {
     const value = e.target.value === '' && ['width', 'height'].includes(key) && !currentShape() ? undefined : Number(e.target.value);
@@ -548,12 +683,68 @@ for (const button of document.querySelectorAll('[data-align]')) button.addEventL
   const x = fitRange('x', (geometry().x ?? 0) + target - left);
   mutate(() => setGeometry('x', x)); updateGeometryInputs();
 });
+const axisEdges = { x: ['left', 'right'], y: ['top', 'bottom'] };
+function movementItems() {
+  return elementRects().map(rect => ({ ...rect, position: { ...geometry(rect.key) } }));
+}
+function movementRange(items, axis, edges) {
+  const [start, end] = axisEdges[axis];
+  let low = -Infinity, high = Infinity;
+  for (const item of items) {
+    const initial = item.position[axis] ?? 0;
+    const [min, max] = geometryRange(axis, item.key);
+    low = Math.max(low, min - initial, Math.min(0, Math.ceil(edges[0] - item[start])));
+    high = Math.min(high, max - initial, Math.max(0, Math.floor(edges[1] - item[end])));
+  }
+  return [low, high];
+}
+function translateElements(items, dx, dy) {
+  for (const { key, position } of items) {
+    setGeometry('x', dx ? (position.x ?? 0) + dx : position.x, key);
+    setGeometry('y', dy ? (position.y ?? 0) + dy : position.y, key);
+  }
+}
+function alignElements(action) {
+  if (selectedKeys.size < 2 || featureBusy() || gesture) return;
+  const items = movementItems();
+  if (items.length < 2 || action.startsWith('space-') && items.length < 3) return;
+  const axis = ['left', 'center', 'right', 'space-x'].includes(action) ? 'x' : 'y';
+  const [start, end] = axisEdges[axis], bounds = enclosingRect(items);
+  const place = (item, delta) => {
+    const value = fitRange(axis, (item.position[axis] ?? 0) + delta, item.key);
+    if (value !== (item.position[axis] ?? 0)) setGeometry(axis, value, item.key);
+  };
+  mutate(() => {
+    if (action.startsWith('space-')) {
+      items.sort((a, b) => a[start] - b[start]);
+      const final = items.at(-1)[end], first = items[0][start];
+      const width = items.reduce((total, item) => total + item[end] - item[start], 0);
+      const gap = (final - first - width) / (items.length - 1);
+      let cursor = first;
+      for (const item of items) {
+        place(item, cursor - item[start]);
+        cursor += item[end] - item[start] + gap;
+      }
+    } else {
+      for (const item of items) {
+        const delta = action === start ? bounds[start] - item[start] : action === end ? bounds[end] - item[end]
+          : (bounds[start] + bounds[end] - item[start] - item[end]) / 2;
+        place(item, delta);
+      }
+    }
+  });
+}
+for (const button of $('multi-properties').querySelectorAll('[data-group-align]')) {
+  button.addEventListener('click', () => alignElements(button.dataset.groupAlign));
+}
 $('narration-input').addEventListener('input', e => mutate(() => {
   // メインの欄は必ず実際の発話原稿を編集する。読み補助原稿が優先される場合も同じ操作。
   if (slide().ttsText !== undefined) slide().ttsText = e.target.value;
   else slide().narration = e.target.value;
 }, e.target));
 $('display-narration-input').addEventListener('input', e => mutate(() => { slide().narration = e.target.value; }, e.target));
+$('freeform-title').addEventListener('input', e => mutate(() => { slide().title = e.target.value.trim() || UNTITLED_SLIDE; }, e.target));
+$('freeform-title').addEventListener('blur', e => { if (lecture) e.target.value = slide().title; });
 $('eyebrow-input').addEventListener('input', e => mutate(() => { slide().eyebrow = e.target.value; }, e.target));
 for (const [id, key, min] of [['planned-seconds', 'plannedSeconds', .1], ['gap-after', 'gapAfter', 0]]) $(id).addEventListener('change', e => {
   const value = Number(e.target.value);
@@ -563,19 +754,61 @@ for (const [id, key, min] of [['planned-seconds', 'plannedSeconds', .1], ['gap-a
 
 // 移動量は画面倍率を除いて保存。表示アニメーションのtransformとは独立させる。
 stage.addEventListener('pointerdown', event => {
-  if (event.button !== 0 || inline || loading || !lecture) return;
+  if (event.button !== 0 || inline || !lecture || featureBusy()) return;
   const element = event.target.closest('[data-element]');
+  document.activeElement?.blur();
   if (!element) { select(''); return; }
-  document.activeElement?.blur(); select(element.dataset.element, true); startGesture(event, false);
+  const key = element.dataset.element;
+  if (event.shiftKey || event.ctrlKey || event.metaKey) {
+    event.preventDefault();
+    const next = new Set(selectedKeys);
+    if (next.has(key)) next.delete(key); else next.add(key);
+    selectElements(next, true);
+    return;
+  }
+  if (!selectedKeys.has(key)) select(key, true);
+  else $('stage-shell').focus({ preventScroll: true });
+  startGesture(event, false);
 });
 // 画像はブラウザ標準のドラッグ（画像を持ち出す動作）が始まると pointercancel で移動が取り消されるため、止める。
 stage.addEventListener('dragstart', event => event.preventDefault());
 $('resize-handle').addEventListener('pointerdown', event => { if (event.button === 0) { event.preventDefault(); startGesture(event, true); } });
 function startGesture(event, resizing) {
-  const el = selectedElement(); if (!el) return;
-  const r = el.getBoundingClientRect();
-  const base = stage.getBoundingClientRect();
-  gesture = { before: serialize(), startX: event.clientX, startY: event.clientY, resizing, moved: false, pointer: event.pointerId, capture: event.currentTarget, p: { ...geometry() }, width: r.width / scale, height: r.height / scale, left: (r.left - base.left) / scale, top: (r.top - base.top) / scale };
+  const items = movementItems();
+  if (!items.length || featureBusy() || resizing && items.length !== 1) return;
+  const rect = enclosingRect(items);
+  const references = new Set([...stage.querySelectorAll('[data-element]')]
+    .filter(el => !selectedKeys.has(el.dataset.element) && (!el.classList.contains('reveal') || el.classList.contains('visible')))
+    .map(el => el.dataset.element));
+  gesture = {
+    before: serialize(), startX: event.clientX, startY: event.clientY, resizing, moved: false, pointer: event.pointerId, capture: event.currentTarget,
+    items, width: rect.right - rect.left, height: rect.bottom - rect.top,
+    references: resizing ? [] : elementRects(references),
+    rangeX: movementRange(items, 'x', [80, 1840]), rangeY: movementRange(items, 'y', [110, 960]),
+  };
+}
+function dragGuide(axis, proposed, range) {
+  const [start, end] = axisEdges[axis];
+  const anchors = rect => [rect[start], (rect[start] + rect[end]) / 2, rect[end]];
+  let best = null, distance = 6 / scale;
+  for (const item of gesture.items) {
+    for (const reference of gesture.references) {
+      for (const from of anchors(item)) for (const to of anchors(reference)) {
+        const delta = Math.round(to - from), difference = Math.abs(delta - proposed);
+        if (delta < range[0] || delta > range[1] || difference >= distance) continue;
+        best = { delta, at: to }; distance = difference;
+      }
+    }
+  }
+  return best;
+}
+function drawGuides(x, y) {
+  const vertical = $('guide-x'), horizontal = $('guide-y');
+  vertical.hidden = !x; horizontal.hidden = !y;
+  if (!x && !y) return;
+  const offset = stage.getBoundingClientRect(), shell = $('stage-shell').getBoundingClientRect();
+  if (x) vertical.style.left = `${offset.left - shell.left + x.at * scale}px`;
+  if (y) horizontal.style.top = `${offset.top - shell.top + y.at * scale}px`;
 }
 document.addEventListener('pointermove', event => {
   if (!gesture || gesture.pointer !== event.pointerId) return;
@@ -586,20 +819,31 @@ document.addEventListener('pointermove', event => {
   const snap = n => $('snap').checked ? Math.round(n / 8) * 8 : Math.round(n);
   const shape = currentShape();
   if (gesture.resizing) {
-    // 追加した図形は図形自身の幅・高さ（回転した矢印でも長さ）を基準にする。
-    setGeometry('width', fitRange('width', snap((shape ? gesture.p.width : gesture.width) + dx)));
-    if (selected === 'image' || SHAPE_KINDS[shape?.kind]?.height) setGeometry('height', fitRange('height', snap((shape ? gesture.p.height : gesture.height) + dy)));
+    const p = gesture.items[0].position;
+    if (shape?.kind === 'arrow') {
+      // 変化量を刻むと、横だけのドラッグで高さ、縦だけのドラッグで長さが丸められない。
+      const widthDelta = snap(dx), heightDelta = snap(dy);
+      shape.width = widthDelta ? fitRange('width', p.width + widthDelta) : p.width;
+      shape.y = p.y;
+      if (heightDelta) setGeometry('height', fitRange('height', (p.height ?? SHAPE_KINDS.arrow.defaultHeight) + heightDelta));
+      else if (p.height === undefined) delete shape.height;
+      else shape.height = p.height;
+    } else {
+      setGeometry('width', fitRange('width', snap((shape ? p.width : gesture.width) + dx)));
+      if (selected === 'image' || documentImageSelected() || SHAPE_KINDS[shape?.kind]?.height) setGeometry('height', fitRange('height', snap((shape ? p.height : gesture.height) + dy)));
+    }
   } else {
-    const x = Math.max(80 - gesture.left, Math.min(1840 - gesture.left - gesture.width, snap(dx)));
-    const y = Math.max(110 - gesture.top, Math.min(960 - gesture.top - gesture.height, snap(dy)));
-    setGeometry('x', fitRange('x', (gesture.p.x ?? 0) + x));
-    setGeometry('y', fitRange('y', (gesture.p.y ?? 0) + y));
+    const x = event.altKey ? null : dragGuide('x', dx, gesture.rangeX);
+    const y = event.altKey ? null : dragGuide('y', dy, gesture.rangeY);
+    drawGuides(x, y);
+    translateElements(gesture.items, x?.delta ?? clamp(snap(dx), gesture.rangeX), y?.delta ?? clamp(snap(dy), gesture.rangeY));
   }
   applyGeometry(); updateSelectionBox(); updateGeometryInputs(); updateState();
 });
 function finishGesture(cancel = false) {
   if (!gesture) return;
   const g = gesture; gesture = null;
+  drawGuides(null, null);
   if (g.capture.hasPointerCapture(g.pointer)) g.capture.releasePointerCapture(g.pointer);
   if (!g.moved) { updateSelectionBox(); return; }
   if (cancel) lecture = JSON.parse(g.before); else if (g.moved) history(g.before);
@@ -710,43 +954,369 @@ function addShape(kind) {
   const used = new Set([...shapes.map(s => s.id), ...slide().blocks.map(b => b.id), ...(slide().people ?? []).map(p => p.id), 'note']);
   let number = 1; while (used.has(`shape-${number}`)) number++;
   const shape = newShape(kind, `shape-${number}`);
-  // 続けて足したときに同じ位置へ重ならないよう、少しずつずらす。
-  shape.x += (shapes.length % 5) * 32; shape.y += (shapes.length % 5) * 32;
+  if (slide().document?.freeform && kind === 'text') {
+    const textCount = shapes.filter(item => item.kind === 'text').length;
+    shape.x = 152 + (textCount % 2) * 848;
+    shape.y = (slide().blocks.some(block => block.image) ? 712 : 152) + Math.floor(textCount / 2) * 48;
+    shape.width = 760;
+  } else {
+    // 続けて足したときに同じ位置へ重ならないよう、少しずつずらす。
+    shape.x += (shapes.length % 5) * 32; shape.y += (shapes.length % 5) * 32;
+  }
   mutate(() => { slide().shapes = [...shapes, shape]; });
   select(`shape:${shape.id}`, true);
 }
 function syncElementDelete() {
   const button = $('element-delete');
-  const supported = selected && selected !== 'title';
+  const supported = selectedKeys.size && !selectedKeys.has('title');
   button.disabled = !lecture || !supported || loading || saving || !!inline || !!gesture || ttsPreparing || activeJob?.state === 'running';
-  button.title = selected === 'title' ? '見出しはスライドの識別に必要です。文字を編集できます。' : '選択した本文・画像・図形を削除（Delete / Backspace）';
+  button.title = selectedKeys.has('title') ? '見出しはスライドの識別に必要です。文字を編集できます。' : '選択した本文・画像・図形を削除（Delete / Backspace）';
 }
 function removeSelectedElement() {
   if (!lecture || !selected || loading || saving || inline || gesture || ttsPreparing || activeJob?.state === 'running') return;
-  if (selected === 'title') { showError('見出しはスライドの識別に必要です。文字を編集できます。'); return; }
+  if (selectedKeys.has('title')) { showError('見出しはスライドの識別に必要です。文字を編集できます。'); return; }
   try {
-    const replacement = withoutSlideElement(slide(), selected);
-    if (!replacement) return;
+    let replacement = slide();
+    for (const key of selectedKeys) replacement = withoutSlideElement(replacement, key) ?? replacement;
+    if (replacement === slide()) return;
     const slides = lecture.slides.map((s, i) => i === index ? replacement : s);
     const errors = validateLecture({ ...lecture, slides });
     if (errors.length) { showError(`このレイアウトで必要な要素のため削除できません。${errors[0]}`); return; }
-    const label = elementName(selected);
+    const label = selectedKeys.size > 1 ? `${selectedKeys.size}個の要素` : elementName(selected);
     // Clear selection before drawing, so property fields never reference a removed block.
-    selected = '';
+    selected = ''; selectedKeys.clear();
     mutate(() => { lecture.slides[index] = replacement; lecture.slidesEdited = true; });
     select('', true);
     updateState(`${label}を削除しました。「元に戻す」で戻せます。`);
   } catch (error) { showError(error.message); }
 }
 for (const button of document.querySelectorAll('[data-add-shape]')) button.addEventListener('click', () => addShape(button.dataset.addShape));
-$('shape-delete').addEventListener('click', removeSelectedElement);
+
+const canvasElementMenu = $('canvas-element-menu');
+function canEditCanvasLayers() {
+  const keys = new Set(canvasLayerKeys(slide()));
+  return selectedKeys.size > 0 && [...selectedKeys].every(key => keys.has(key));
+}
+function duplicateSelectedElements() {
+  if (featureBusy() || inline || gesture || !selected) return;
+  if (!canEditCanvasLayers()) {
+    showError('追加した文字・図形、または白紙ページの画像を選んで複製してください。');
+    return;
+  }
+  const count = [...selectedKeys].filter(key => key.startsWith('shape:')).length;
+  if ((slide().shapes?.length ?? 0) + count > SHAPES_MAX) {
+    showError(`図形・文字は1枚に${SHAPES_MAX}個まで置けます。`); return;
+  }
+  const items = movementItems();
+  if (items.length !== selectedKeys.size) return;
+  const xRange = movementRange(items, 'x', [80, 1840]), yRange = movementRange(items, 'y', [110, 960]);
+  const offset = range => range[1] >= 24 ? 24 : range[0] <= -24 ? -24 : clamp(24, range);
+  const beforeImages = images();
+  const pendingSource = imports.get(slide().id);
+  const source = pendingSource && structuredClone(pendingSource);
+  if (source) rememberAssetState(serialize());
+  let clones = [];
+  mutate(() => {
+    clones = duplicateCanvasElements(slide(), selectedKeys, offset(xRange), offset(yRange));
+    for (const [original, target] of clones) {
+      if (!target.startsWith('block:')) continue;
+      const entry = beforeImages[`${slide().id}:${original.slice(6)}`];
+      if (entry) importImages[`${slide().id}:${target.slice(6)}`] = entry;
+      if (source && entry?.ready && entry.url?.split('?')[0] === `/images/${source.lecture}/${entry.file}`) {
+        // 挿入したページはまだ画像を写していない。元の要素を消しても、複製先のファイルを保存時に写せるようにする。
+        source.slide.blocks.push({ id: target.slice(6), image: { file: entry.file } });
+      }
+    }
+    if (source) imports.set(slide().id, source);
+  });
+  if (source) rememberAssetState(serialize());
+  selectElements(clones.map(([, key]) => key), true);
+}
+function closeElementMenu() {
+  canvasElementMenu.hidden = true;
+  $('element-actions').setAttribute('aria-expanded', 'false');
+}
+function openElementMenu(x, y) {
+  if (!selected || featureBusy() || inline || gesture) return;
+  const editable = canEditCanvasLayers();
+  const hasOtherLayer = editable && canvasLayerOrder(slide()).some(key => !selectedKeys.has(key));
+  for (const button of canvasElementMenu.querySelectorAll('button')) {
+    button.disabled = button.dataset.elementAction === 'duplicate' ? !editable : !hasOtherLayer;
+  }
+  if (!editable) return;
+  canvasElementMenu.hidden = false;
+  $('element-actions').setAttribute('aria-expanded', 'true');
+  canvasElementMenu.style.left = `${Math.max(4, Math.min(x, innerWidth - canvasElementMenu.offsetWidth - 8))}px`;
+  canvasElementMenu.style.top = `${Math.max(4, Math.min(y, innerHeight - canvasElementMenu.offsetHeight - 8))}px`;
+  canvasElementMenu.querySelector('button:not(:disabled)')?.focus({ preventScroll: true });
+}
+$('element-actions').addEventListener('click', event => {
+  const rect = event.currentTarget.getBoundingClientRect();
+  if (canvasElementMenu.hidden) openElementMenu(rect.left, rect.bottom + 4); else closeElementMenu();
+});
+stage.addEventListener('contextmenu', event => {
+  const element = event.target.closest('[data-element]');
+  if (!element || !lecture || featureBusy() || inline || !canvasLayerKeys(slide()).includes(element.dataset.element)) return;
+  event.preventDefault();
+  if (!selectedKeys.has(element.dataset.element)) select(element.dataset.element, true);
+  openElementMenu(event.clientX, event.clientY);
+});
+canvasElementMenu.addEventListener('click', event => {
+  const action = event.target.closest('[data-element-action]')?.dataset.elementAction;
+  if (!action) return;
+  closeElementMenu();
+  if (action === 'duplicate') duplicateSelectedElements();
+  else if (canEditCanvasLayers() && !featureBusy()) mutate(() => moveCanvasLayers(slide(), selectedKeys, action === 'front'));
+  $('stage-shell').focus({ preventScroll: true });
+});
+canvasElementMenu.addEventListener('keydown', event => {
+  if (event.key === 'Escape') { closeElementMenu(); $('stage-shell').focus({ preventScroll: true }); }
+  else if (event.key === 'Tab') { closeElementMenu(); return; }
+  else if (['ArrowDown', 'ArrowUp'].includes(event.key)) {
+    const items = [...canvasElementMenu.querySelectorAll('button:not(:disabled)')];
+    const at = items.indexOf(document.activeElement), step = event.key === 'ArrowDown' ? 1 : -1;
+    items[(at + step + items.length) % items.length]?.focus();
+  } else return;
+  event.preventDefault(); event.stopPropagation();
+});
+document.addEventListener('pointerdown', event => {
+  if (!canvasElementMenu.contains(event.target) && !$('element-actions').contains(event.target)) closeElementMenu();
+}, true);
+window.addEventListener('blur', closeElementMenu);
 $('element-delete').addEventListener('click', removeSelectedElement);
-$('shape-color').addEventListener('change', e => mutate(() => { currentShape().color = e.target.value; }));
-$('shape-size').addEventListener('change', e => mutate(() => { currentShape().size = Number(e.target.value); }));
-$('shape-angle').addEventListener('change', e => {
-  const value = Number(e.target.value);
-  if (e.target.value === '' || !Number.isFinite(value) || value < -180 || value > 180) { showError('角度は−180〜180の範囲で入力してください。'); renderProperties(); return; }
-  mutate(() => { currentShape().angle = Math.round(value); });
+function setFormat(key, field, value) {
+  const s = slide();
+  if (field === 'angle') {
+    const shape = shapeAt(key);
+    if (SHAPE_KINDS[shape?.kind]?.angle) {
+      if (value === undefined) delete shape.angle;
+      else shape.angle = value;
+      value = undefined;
+    }
+  }
+  if (value !== undefined) {
+    s.formatting ??= {};
+    s.formatting[key] ??= {};
+    s.formatting[key][field] = value;
+  } else if (s.formatting?.[key]) {
+    delete s.formatting[key][field];
+    if (!Object.keys(s.formatting[key]).length) delete s.formatting[key];
+    if (!Object.keys(s.formatting).length) delete s.formatting;
+  }
+}
+$('shape-color').addEventListener('change', e => {
+  mutate(() => {
+    const shape = currentShape();
+    shape.color = e.target.value;
+    setFormat(selected, shape.kind === 'text' ? 'color' : 'stroke', undefined);
+  });
+  syncFormattingPanel();
+});
+function commonFormatFields() {
+  const keys = [...selectedKeys];
+  if (!keys.length) return [];
+  return fieldsForElement(slide(), keys[0]).filter(field => keys.every(key => fieldsForElement(slide(), key).includes(field)));
+}
+function colorPickerValue(value, fallback) {
+  if (/^#[0-9a-f]{6}$/i.test(value)) return value;
+  const rgb = /^rgba?\((\d+),\s*(\d+),\s*(\d+)(?:,\s*1)?\)$/.exec(value);
+  return rgb ? '#' + rgb.slice(1).map(part => Number(part).toString(16).padStart(2, '0')).join('') : fallback;
+}
+const formatDetails = $('format-details');
+const formatDetailsToggle = $('format-details-toggle');
+const formatButtons = [...$('format-fields').querySelectorAll('[data-format-field]')];
+const liveTextFormats = {
+  fontWeight: css => parseInt(css?.fontWeight, 10) >= 600 ? 'bold' : 'normal',
+  fontStyle: css => css?.fontStyle,
+  decoration: css => css?.textDecorationLine,
+  textAlign: css => ({ start: 'left', end: 'right' })[css?.textAlign] ?? css?.textAlign,
+};
+let formatSelection = '';
+function positionFormatPopover(panel, trigger, maxWidth) {
+  const anchor = trigger.getBoundingClientRect();
+  const width = Math.min(maxWidth, innerWidth - 24);
+  panel.style.setProperty('--format-panel-top', `${clamp(anchor.bottom + 6, [12, Math.max(12, innerHeight - 140)])}px`);
+  panel.style.setProperty('--format-panel-left', `${clamp(anchor.right - width, [12, innerWidth - width - 12])}px`);
+}
+const positionFormatDetails = () => positionFormatPopover(formatDetails, formatDetailsToggle, 320);
+formatDetails.addEventListener('beforetoggle', event => { if (event.newState === 'open') positionFormatDetails(); });
+formatDetails.addEventListener('toggle', event => formatDetailsToggle.setAttribute('aria-expanded', String(event.newState === 'open')));
+window.addEventListener('resize', () => {
+  if (formatDetails.matches(':popover-open')) positionFormatDetails();
+  for (const palette of document.querySelectorAll('.shape-color-palette:popover-open')) {
+    positionFormatPopover(palette, $(`${palette.id}-button`), 244);
+  }
+});
+
+function syncFormattingPanel() {
+  const allowed = commonFormatFields();
+  const elements = new Map([...stage.querySelectorAll('[data-element]')].map(el => [el.dataset.element, el]));
+  const selection = [...selectedKeys].map(key => {
+    const el = elements.get(key), node = el && textElements(el)[0];
+    return {
+      format: slide().formatting?.[key], shape: shapeAt(key),
+      textCss: node && getComputedStyle(node), elementCss: el && getComputedStyle(el),
+      unit: el?._documentGeometry ? 1920 / slide().document.width : 1,
+    };
+  });
+  const signature = JSON.stringify([name, slide().id, ...selectedKeys]);
+  if (formatSelection !== signature) {
+    if (formatDetails.matches(':popover-open')) formatDetails.hidePopover();
+    for (const palette of document.querySelectorAll('.shape-color-palette:popover-open')) palette.hidePopover();
+  }
+  formatSelection = signature;
+  formatDetailsToggle.disabled = !allowed.length;
+  $('format-shape-group').hidden = !allowed.includes('stroke');
+  $('shape-fields').hidden = selection.length !== 1 || !selection[0].shape;
+  $('format-reset').disabled = !selection.some(({ format, shape }) => format || shape?.angle !== undefined);
+  for (const button of formatButtons) {
+    const { formatField: field, formatValue: value } = button.dataset;
+    button.disabled = !allowed.includes(field);
+    const active = selection.map(({ format, textCss }) =>
+      (format?.[field] ?? liveTextFormats[field](textCss)) === value);
+    button.setAttribute('aria-pressed', button.disabled ? 'false' : active.every(Boolean) ? 'true' : active.some(Boolean) ? 'mixed' : 'false');
+  }
+  for (const { field, spec, label, input, colorTool, picker } of formatControls) {
+    const enabled = allowed.includes(field);
+    if (label) label.hidden = !enabled;
+    input.disabled = !enabled;
+    if (colorTool) {
+      colorTool.hidden = !enabled && field !== 'color';
+      picker.disabled = !enabled;
+    }
+    const values = selection.map(({ format, shape, textCss, elementCss, unit }) => {
+      if (format?.[field] !== undefined) return format[field];
+      if (field === 'angle') return shape?.angle;
+      if (field === 'fontSize' && textCss) return Math.round(parseFloat(textCss.fontSize) * unit);
+      if (field === 'strokeWidth' && elementCss) return parseFloat(elementCss.getPropertyValue('--shape-width')) || 4;
+    });
+    const mixed = values.some(value => value !== values[0]);
+    const value = mixed ? undefined : values[0];
+    input.value = value ?? '';
+    if (input.tagName === 'SELECT') input.options[0].textContent = mixed ? '混在' : '標準';
+    else input.placeholder = !enabled ? '–' : mixed ? '混在' : '標準';
+    if (picker) {
+      const colors = selection.map(({ textCss, elementCss }) => field === 'color' ? textCss?.color
+        : field === 'stroke' ? elementCss?.getPropertyValue('--shape').trim() : elementCss?.backgroundColor);
+      const sameColor = colors.every(color => color === colors[0]);
+      picker.value = colorPickerValue(colors.at(-1) ?? '', field === 'fill' ? '#ffffff' : '#333333');
+      colorTool.style.setProperty('--format-swatch', enabled && sameColor ? colors[0] ?? 'transparent' : 'transparent');
+      colorTool.title = enabled && !sameColor ? `${spec.label}（混在）` : spec.label;
+    }
+  }
+}
+function changeFormatting(field, raw) {
+  if (!lecture || featureBusy() || !commonFormatFields().includes(field)) return;
+  const spec = FORMAT_FIELDS[field], trimmed = raw.trim();
+  const value = trimmed === '' ? undefined : spec.range ? Number(trimmed) : trimmed;
+  if (value !== undefined && !validFormatValue(field, value)) {
+    showError(spec.range ? `${spec.label}は${spec.range[0]}〜${spec.range[1]}で指定してください。` : `${spec.label}は #123ABC の形式で指定してください。`);
+    syncFormattingPanel(); return;
+  }
+  mutate(() => { for (const key of selectedKeys) setFormat(key, field, value); });
+  syncFormattingPanel();
+}
+for (const button of formatButtons) button.addEventListener('click', () => {
+  const { formatField: field, formatValue: value, formatOff: off } = button.dataset;
+  changeFormatting(field, off && button.getAttribute('aria-pressed') === 'true' ? off : value);
+});
+const ribbonGroups = { fontFamily: 'format-font-group', fontSize: 'format-font-group', strokeWidth: 'format-shape-group', strokeStyle: 'format-shape-group' };
+const standardShapeColors = [
+  ['白', '#ffffff'], ['ライトグレー', '#e5e7eb'], ['グレー', '#767676'], ['チャコール', '#262626'], ['赤', '#c2413d'],
+  ['オレンジ', '#d27d2d'], ['黄', '#e6b93f'], ['緑', '#31805b'], ['青', '#3569a8'], ['紫', '#7352a0'],
+];
+const themeShapeColors = [['メイン', '--primary'], ['アクセント', '--accent'], ['淡色', '--soft'], ['強調背景', '--marker']];
+function addShapeColorControl(field, label, hexInput, picker) {
+  const palette = document.createElement('div');
+  palette.id = `shape-${field}-palette`; palette.className = 'shape-color-palette';
+  palette.setAttribute('popover', 'auto'); palette.setAttribute('role', 'group'); palette.setAttribute('aria-label', label);
+  const trigger = document.createElement('button');
+  trigger.type = 'button'; trigger.id = `${palette.id}-button`; trigger.className = 'shape-color-button';
+  trigger.setAttribute('popovertarget', palette.id);
+  const swatch = document.createElement('span'); swatch.className = 'format-swatch'; swatch.setAttribute('aria-hidden', 'true');
+  trigger.append(swatch, label);
+  const presets = document.createElement('div');
+  const custom = document.createElement('label'); custom.className = 'format-color-tool'; custom.append('その他の色…', picker);
+  const reset = document.createElement('button'); reset.type = 'button'; reset.className = 'shape-color-reset';
+  reset.textContent = field === 'fill' ? '塗りつぶしなし' : 'テーマの線色に戻す';
+  const apply = value => { changeFormatting(field, value); palette.hidePopover(); trigger.focus({ preventScroll: true }); };
+  reset.addEventListener('click', () => apply(''));
+  picker.addEventListener('change', () => apply(picker.value));
+  palette.append(presets, reset, custom);
+  palette.addEventListener('beforetoggle', event => {
+    if (event.newState !== 'open') return;
+    positionFormatPopover(palette, trigger, 244);
+    const theme = getComputedStyle(stage);
+    const themeColors = themeShapeColors.map(([name, property]) => [name, colorPickerValue(theme.getPropertyValue(property).trim(), '')]);
+    presets.replaceChildren();
+    for (const [group, colors] of [['講義のテーマ色', themeColors], ['標準色', standardShapeColors]]) {
+      const available = colors.filter(([, value]) => value);
+      if (!available.length) continue;
+      const heading = document.createElement('div'); heading.className = 'shape-palette-heading'; heading.textContent = group;
+      const row = document.createElement('div'); row.className = 'shape-palette-colors'; row.setAttribute('role', 'group'); row.setAttribute('aria-label', group);
+      for (const [name, value] of available) {
+        const button = document.createElement('button'); button.type = 'button';
+        button.dataset.color = value.toLowerCase(); button.style.setProperty('--swatch', value);
+        button.title = name; button.setAttribute('aria-label', name);
+        button.setAttribute('aria-pressed', String(hexInput.value.toLowerCase() === button.dataset.color));
+        button.addEventListener('click', () => apply(value)); row.append(button);
+      }
+      presets.append(heading, row);
+    }
+  });
+  $('format-shape-group').append(trigger, palette);
+  return trigger;
+}
+for (const [field, spec] of Object.entries(FORMAT_FIELDS)) {
+  if (Object.hasOwn(liveTextFormats, field)) continue;
+  const ribbonGroup = ribbonGroups[field];
+  const input = document.createElement(spec.choices ? 'select' : 'input');
+  const label = !ribbonGroup || ribbonGroup === 'format-shape-group' ? document.createElement('label') : null;
+  input.id = field === 'fontSize' ? 'shape-size' : field === 'angle' ? 'shape-angle' : `format-${field}`;
+  if (label) {
+    label.id = `${input.id}-field`;
+    label.textContent = spec.color ? `${spec.label}（HEX）` : spec.label;
+    label.append(input);
+  }
+  input.title = spec.label;
+  input.disabled = true;
+  if (spec.choices) {
+    input.append(new Option('標準', ''));
+    for (const [value, name] of Object.entries(spec.choices)) input.append(new Option(name, value));
+  } else if (spec.range) {
+    input.type = 'number'; [input.min, input.max, input.step] = spec.range;
+  }
+  input.setAttribute('aria-label', spec.label);
+  input.addEventListener('change', () => {
+    if (!input.validity.badInput) changeFormatting(field, input.value);
+    else { showError(`${spec.label}は数値で入力してください。`); syncFormattingPanel(); }
+  });
+  let picker, colorTool;
+  if (spec.color) {
+    input.type = 'text'; input.maxLength = 7; input.spellcheck = false;
+    picker = document.createElement('input'); picker.type = 'color'; picker.id = `format-${field}-picker`; picker.disabled = true;
+    picker.setAttribute('aria-label', `${spec.label}を選ぶ`);
+    if (field === 'color') {
+      picker.addEventListener('change', () => changeFormatting(field, picker.value));
+      colorTool = document.createElement('label'); colorTool.className = 'format-color-tool';
+      colorTool.innerHTML = '<svg class="tool-icon" viewBox="0 0 20 20" aria-hidden="true"><path d="m3 16 7-13 7 13M6 11h8"/></svg><span class="format-swatch" aria-hidden="true"></span>';
+      colorTool.append(picker); $('format-font-group').append(colorTool);
+    } else colorTool = addShapeColorControl(field, spec.label, input, picker);
+  }
+  $(ribbonGroup ?? 'format-advanced').append(label ?? input);
+  formatControls.push({ field, spec, label, input, colorTool, picker });
+}
+$('format-reset').addEventListener('click', () => {
+  if (!lecture || featureBusy()) return;
+  mutate(() => {
+    for (const key of selectedKeys) {
+      if (slide().formatting) delete slide().formatting[key];
+      const shape = shapeAt(key);
+      if (shape?.angle !== undefined) delete shape.angle;
+    }
+    if (slide().formatting && !Object.keys(slide().formatting).length) delete slide().formatting;
+  });
+  syncFormattingPanel();
 });
 
 // ===== スライドの挿入・コピー・貼り付け・並べ替え・削除（PowerPointのスライド一覧と同じ操作） =====
@@ -769,7 +1339,9 @@ function pickSlide(i, event) {
 function snapshotOf(deckName, deck, deckImages, i, saved) {
   const s = deck.slides[i];
   const savedSlide = saved?.slides.find(item => item.id === s.id);
-  const origin = deckName === name && imports.has(s.id) ? imports.get(s.id) : savedSlide ? { lecture: deckName, slide: structuredClone(savedSlide) } : null;
+  // 白紙にアップロードした画像は、講義を保存する前でもその講義内に実ファイルがある。
+  const source = s.document?.freeform && deckName === name ? s : savedSlide;
+  const origin = deckName === name && imports.has(s.id) ? imports.get(s.id) : source ? { lecture: deckName, slide: structuredClone(source) } : null;
   const own = Object.fromEntries(Object.entries(deckImages).filter(([key]) => key === s.id || key.startsWith(`${s.id}:`)));
   return { slide: structuredClone(s), origin, images: own };
 }
@@ -791,6 +1363,16 @@ function restructure(fn, nextIndex, pick) {
   focusList();
   return true;
 }
+function insertBlank(at = pickedIndices().at(-1) + 1) {
+  if (!lecture || featureBusy()) return;
+  const id = freeId(new Set([...lecture.slides, ...payload.lecture.slides].map(item => item.id)));
+  const blank = {
+    id, layout: 'document', title: UNTITLED_SLIDE, narration: '', plannedSeconds: 10, gapAfter: 0.5,
+    blocks: [], cues: [], document: { width: 1920, height: 1080, freeform: true, tree: { tag: 'section', children: [] } },
+  };
+  if (restructure(() => lecture.slides.splice(at, 0, blank), at)) updateState('白紙のスライドを追加しました');
+}
+$('slide-blank').addEventListener('click', () => insertBlank());
 function insertItems(items, at) {
   if (!items.length) return;
   const used = new Set([...lecture.slides, ...payload.lecture.slides].map(s => s.id)), added = [];
@@ -869,7 +1451,7 @@ function openSlideMenu(x, y, at) {
   const menu = $('slide-menu'), onSlide = at <= lecture.slides.length && picked.size > 0;
   for (const button of menu.querySelectorAll('[data-slide-action]')) {
     const action = button.dataset.slideAction;
-    button.disabled = saving || (action === 'paste' && !clipboard?.items.length) || (action !== 'insert' && action !== 'paste' && !onSlide)
+    button.disabled = saving || (action === 'paste' && !clipboard?.items.length) || (!['insert', 'blank', 'paste'].includes(action) && !onSlide)
       || (action === 'delete' && pickedIndices().length >= lecture.slides.length)
       || (action === 'up' && pickedIndices()[0] === 0) || (action === 'down' && pickedIndices().at(-1) === lecture.slides.length - 1);
   }
@@ -883,7 +1465,7 @@ $('slide-list').addEventListener('contextmenu', event => { if (event.target.clos
 $('slide-menu').addEventListener('click', event => {
   const action = event.target.closest('[data-slide-action]')?.dataset.slideAction; if (!action) return;
   closeSlideMenu();
-  ({ insert: () => openInsert(menuAt), cut: cutSlides, copy: copySlides, paste: () => pasteSlides(menuAt), duplicate: duplicateSlides, up: () => moveBy(-1), down: () => moveBy(1), delete: deleteSlides })[action]();
+  ({ blank: () => insertBlank(menuAt), insert: () => openInsert(menuAt), cut: cutSlides, copy: copySlides, paste: () => pasteSlides(menuAt), duplicate: duplicateSlides, up: () => moveBy(-1), down: () => moveBy(1), delete: deleteSlides })[action]();
 });
 $('slide-menu').addEventListener('keydown', event => {
   const items = [...$('slide-menu').querySelectorAll('button:not(:disabled)')], at = items.indexOf(document.activeElement);
@@ -1043,15 +1625,47 @@ document.addEventListener('keydown', event => {
   if (document.querySelector('dialog[open]')) return;
   const typing = event.target.matches('input,textarea,select') || event.target.isContentEditable;
   if ((event.ctrlKey || event.metaKey) && event.code === 'KeyS') { event.preventDefault(); void save(); return; }
-  if (event.key === 'Escape' && document.querySelector('dialog[open]')) return;
+  const palette = document.querySelector('.shape-color-palette:popover-open');
+  if (palette) {
+    if (event.key === 'Escape') {
+      event.preventDefault();
+      palette.hidePopover();
+      $(`${palette.id}-button`).focus({ preventScroll: true });
+    }
+    return;
+  }
+  if (event.key === 'Escape' && formatDetails.matches(':popover-open')) {
+    event.preventDefault();
+    formatDetailsToggle.focus({ preventScroll: true });
+    formatDetails.hidePopover();
+    return;
+  }
   if (event.key === 'Escape' && !$('canvas-tip').hidden) { hideTip(); return; }
   if (event.key === 'Escape') { if (gesture) finishGesture(true); if (inline) { inline.cancel = true; inline.target.blur(); } else select(''); return; }
   if (typing) return;
   if ((event.ctrlKey || event.metaKey) && ['KeyZ', 'KeyY'].includes(event.code)) { event.preventDefault(); undo(event.shiftKey || event.code === 'KeyY'); return; }
+  if (selected && (event.ctrlKey || event.metaKey) && event.code === 'KeyD') {
+    event.preventDefault(); duplicateSelectedElements(); return;
+  }
+  if (selected && (event.key === 'ContextMenu' || event.shiftKey && event.key === 'F10') && canEditCanvasLayers()) {
+    const rect = $('selection-box').getBoundingClientRect();
+    event.preventDefault(); openElementMenu(rect.left, rect.top); return;
+  }
   if (['Delete', 'Backspace'].includes(event.key) && selected) { event.preventDefault(); removeSelectedElement(); return; }
   if (selected && ['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown'].includes(event.code)) {
-    event.preventDefault(); const delta = event.shiftKey ? 8 : 1;
-    mutate(() => { const p = geometry(); const key = ['ArrowLeft', 'ArrowRight'].includes(event.code) ? 'x' : 'y'; const sign = ['ArrowLeft', 'ArrowUp'].includes(event.code) ? -1 : 1; setGeometry(key, fitRange(key, (p[key] ?? 0) + sign * delta)); }); updateGeometryInputs();
+    if (featureBusy() || gesture) return;
+    event.preventDefault();
+    const axis = ['ArrowLeft', 'ArrowRight'].includes(event.code) ? 'x' : 'y';
+    const delta = (event.shiftKey ? 8 : 1) * (['ArrowLeft', 'ArrowUp'].includes(event.code) ? -1 : 1);
+    if (selectedKeys.size > 1) {
+      const items = movementItems();
+      if (!items.length) return;
+      const move = clamp(delta, movementRange(items, axis, axis === 'x' ? [0, 1920] : [0, 1080]));
+      mutate(() => translateElements(items, axis === 'x' ? move : 0, axis === 'y' ? move : 0));
+    } else {
+      mutate(() => setGeometry(axis, fitRange(axis, (geometry()[axis] ?? 0) + delta)));
+      updateGeometryInputs();
+    }
   }
 });
 window.addEventListener('beforeunload', event => { if (dirty() || activeJob?.state === 'running') { event.preventDefault(); event.returnValue = ''; } });
@@ -1190,6 +1804,24 @@ animationEditor = initEditorAnimation({
     silentMotion = { start: performance.now() }; $('animation-preview').textContent = '動きの確認を止める';
   },
 });
+function appendDocumentImage(page, id, image) {
+  const count = page.blocks.filter(block => block.image).length;
+  const node = { tag: 'img', image: id };
+  if (page.document.freeform) {
+    const offset = (Math.floor(count / 2) % 5) * 24;
+    const left = 152 + (count % 2) * 848 + offset;
+    const top = 204 + offset;
+    node.style = `position:absolute;left:${left}px;top:${top}px;width:760px;height:480px;object-fit:contain`;
+  } else {
+    node.class = 'mascot';
+    node.style = 'position:absolute;left:550px;top:270px;width:180px;height:180px;object-fit:contain';
+  }
+  page.blocks.push({ id, text: image.alt, image });
+  page.cues.push({ at: 0, target: id });
+  page.cues.sort((a, b) => a.at - b.at);
+  page.document.tree.children ??= [];
+  page.document.tree.children.push(node);
+}
 imageEditor = initEditorImages({
   current: () => {const block=lecture&&slide().layout==='document'&&currentBlock()?.image?currentBlock():null;return {lecture,name,slide:lecture?slide():null,blockId:block?.id,image:block?.image,entry:lecture?images()[block?`${slide().id}:${block.id}`:slide().id]:null,busy:featureBusy()};},
   commit: (context, image, entry) => {
@@ -1197,12 +1829,16 @@ imageEditor = initEditorImages({
     if(slide().layout==='document') {
       let id=context.blockId;
       if(id&&!slide().blocks.some(b=>b.id===id))throw new Error('編集する画像が見つかりません。');
-      if(!id){let n=1;while(slide().blocks.some(b=>b.id==='image'+n))n++;id='image'+n;}
+      if (!id) {
+        const used = new Set([...slide().blocks, ...(slide().shapes ?? [])].map(item => item.id));
+        let n = 1; while (used.has(`image${n}`)) n++;
+        id = `image${n}`;
+      }
       rememberImages(name,{[`${slide().id}:${id}`]:entry});
       mutate(()=>{
         const block=slide().blocks.find(b=>b.id===id);
         if(block)block.image=image;
-        else {slide().blocks.push({id,text:image.alt,image});slide().cues.push({at:0,target:id});slide().cues.sort((a,b)=>a.at-b.at);slide().document.tree.children??=[];slide().document.tree.children.push({tag:'img',class:'mascot',style:'position:absolute;left:550px;top:270px;width:180px;height:180px;object-fit:contain',image:id});}
+        else appendDocumentImage(slide(), id, image);
       });select(`block:${id}`);
     }else{
       rememberImages(name, { [slide().id]: entry });

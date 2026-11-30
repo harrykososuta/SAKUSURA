@@ -129,16 +129,19 @@ test('解剖図のラベル：lecture.json の名称と、Codexが返す座標�
   const figure = structuredClone(sample); figure.slides[3].layout = 'figure'; delete figure.slides[3].image;
   assert.match(validateLecture(figure).join(), /figure には image/);
 });
-test('段階・列の絵：対応レイアウトで使え、alt と prompt が必要。依頼書に共通の構図と各段階が出る', async () => {
+test('要点・段階・列の絵：対応レイアウトで使え、alt と prompt が必要', async () => {
   const lecture = structuredClone(sample);
   const flow = lecture.slides.find(slide => slide.layout === 'flow');
   flow.blocks[0].image = { alt: '説明', prompt: '指示' };
   const compare = lecture.slides.find(slide => slide.layout === 'compare');
   if (compare) compare.blocks[0].image = { alt: '説明', prompt: '指示' };
+  const statement = lecture.slides.find(slide => slide.layout === 'statement');
+  statement.blocks[0].image = { alt: '説明', prompt: '指示' };
   assert.deepEqual(validateLecture(lecture), []);
-  lecture.slides[3].blocks[0].image = { alt: '説明' };
+  lecture.slides[1].blocks[0].image = { alt: '説明' };
   const result = validateLecture(lecture).join('\n');
-  assert.match(result, /block.image はフロー図・比較・表・自由レイアウト/); assert.match(result, /alt と prompt/);
+  assert.match(result, /block.image は要点・フロー図・比較・表・自由レイアウト/);
+  assert.match(result, /alt と prompt/);
   const { blockImagesOf } = await import('../src/core.js');
   assert.equal(blockImagesOf(flow)[0].file, `${flow.id}-${flow.blocks[0].id}.png`);
 });

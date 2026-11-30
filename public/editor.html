@@ -28,11 +28,52 @@
     <span class="toolbar-divider"></span><button id="element-delete" type="button" aria-label="選択要素を削除" title="選択した本文・画像・図形を削除（Delete / Backspace）" disabled><svg class="tool-icon" viewBox="0 0 20 20" aria-hidden="true"><path d="M3.5 5.5h13M8 3h4M5.5 5.5l1 11h7l1-11M8.5 8.5v5M11.5 8.5v5"/></svg><span>選択要素を削除</span></button><span id="slide-label">スライド</span><span id="layout-label" class="layout-chip"></span>
     <span class="toolbar-spacer"></span><label class="snap-label"><input type="checkbox" id="snap" checked> 8px刻みで移動</label><button id="fit"><svg class="tool-icon" viewBox="0 0 20 20" aria-hidden="true"><path d="M3 7.5V3h4.5M12.5 3H17v4.5M17 12.5V17h-4.5M7.5 17H3v-4.5"/></svg>画面に合わせる</button><div class="zoom-controls" role="group" aria-label="表示倍率"><button id="zoom-out" title="縮小（Ctrl+ホイールでも変更できます）" aria-label="縮小">−</button><span id="zoom-label">—</span><button id="zoom-in" title="拡大（Ctrl+ホイールでも変更できます）" aria-label="拡大">＋</button></div>
   </div>
+  <div id="format-ribbon" class="format-ribbon" role="group" aria-label="文字・図形の書式">
+    <div id="format-fields">
+      <div id="format-font-group" class="format-group" role="group" aria-label="フォント・文字色"></div>
+      <div id="format-style-group" class="format-group" role="group" aria-label="文字の装飾">
+        <button type="button" class="format-bold" data-format-field="fontWeight" data-format-value="bold" data-format-off="normal" title="太字" aria-label="太字" aria-pressed="false" disabled>B</button>
+        <button type="button" class="format-italic" data-format-field="fontStyle" data-format-value="italic" data-format-off="normal" title="斜体" aria-label="斜体" aria-pressed="false" disabled>I</button>
+        <button type="button" class="format-underline" data-format-field="decoration" data-format-value="underline" data-format-off="none" title="下線" aria-label="下線" aria-pressed="false" disabled>U</button>
+        <button type="button" class="format-strike" data-format-field="decoration" data-format-value="line-through" data-format-off="none" title="取り消し線" aria-label="取り消し線" aria-pressed="false" disabled>S</button>
+      </div>
+      <div id="format-align-group" class="format-group" role="group" aria-label="文字揃え">
+        <button type="button" data-format-field="textAlign" data-format-value="left" title="文字を左揃え" aria-label="文字を左揃え" aria-pressed="false" disabled><svg class="tool-icon" viewBox="0 0 20 20" aria-hidden="true"><path d="M3 4.5h14M3 8.2h9M3 11.8h14M3 15.5h9"/></svg></button>
+        <button type="button" data-format-field="textAlign" data-format-value="center" title="文字を中央揃え" aria-label="文字を中央揃え" aria-pressed="false" disabled><svg class="tool-icon" viewBox="0 0 20 20" aria-hidden="true"><path d="M3 4.5h14M5.5 8.2h9M3 11.8h14M5.5 15.5h9"/></svg></button>
+        <button type="button" data-format-field="textAlign" data-format-value="right" title="文字を右揃え" aria-label="文字を右揃え" aria-pressed="false" disabled><svg class="tool-icon" viewBox="0 0 20 20" aria-hidden="true"><path d="M3 4.5h14M8 8.2h9M3 11.8h14M8 15.5h9"/></svg></button>
+      </div>
+      <div class="format-group format-actions">
+        <button type="button" id="format-details-toggle" popovertarget="format-details" aria-haspopup="dialog" aria-label="書式の詳細" title="書式の詳細" disabled><svg class="tool-icon" viewBox="0 0 20 20" aria-hidden="true"><path d="M3 5h14M3 10h14M3 15h14M7 3v4m6 1v4m-5 1v4"/></svg><span>詳細</span></button>
+        <button type="button" id="format-reset" title="書式を標準に戻す" aria-label="書式を標準に戻す" disabled><svg class="tool-icon" viewBox="0 0 20 20" aria-hidden="true"><path d="m2.5 15 5-11 4 9M4 11.5h6M17 10.5a3.5 3.5 0 1 0 0 5m0-8v3.2h-3.2"/></svg></button>
+      </div>
+    </div>
+    <div id="format-details" popover role="dialog" aria-labelledby="format-details-title">
+      <h2 id="format-details-title">詳細な書式</h2><div id="format-advanced" class="number-grid"></div>
+      <label id="shape-fields" class="field" hidden>テーマの色<select id="shape-color" aria-label="図形・文字のテーマ色"></select></label>
+    </div>
+  </div>
+  <div id="starter-guide" class="starter-guide" hidden>
+    <span>スライドの文字はダブルクリックで編集できます。</span>
+    <button id="starter-preview" type="button">保存して発表プレビュー</button>
+    <button id="starter-guide-close" type="button" class="starter-guide-close" aria-label="案内を閉じる">×</button>
+  </div>
   <div id="editor-error" role="alert" hidden></div>
   <div id="external-change" class="external-change" role="alert" hidden><span>AIまたは別の画面で、この講義が変更されました。未保存の変更があるため、自動では読み込んでいません。</span><button id="external-reload">変更を破棄して最新を読み込む</button><button id="external-dismiss" class="text-button">このまま編集を続ける</button></div>
   <main class="editor-workspace">
-    <aside class="slides-sidebar" aria-label="スライド一覧"><div class="panel-heading"><strong>スライド</strong><span class="slides-heading-tools"><span id="slide-count"></span><button id="slide-insert" class="slide-insert" type="button" title="スライドを挿入（他の講義・この講義から選ぶ）"><svg class="tool-icon" viewBox="0 0 20 20" aria-hidden="true"><path d="M10 4.5v11M4.5 10h11"/></svg><span>挿入</span></button></span></div><nav id="slide-list" aria-label="スライドの並び（右クリックでコピー・貼り付け・削除、ドラッグで並べ替え）"></nav><div class="sidebar-foot">1920 × 1080 <span>16:9</span></div></aside>
+    <aside class="slides-sidebar" aria-label="スライド一覧">
+      <div class="panel-heading">
+        <strong>スライド</strong>
+        <span class="slides-heading-tools">
+          <span id="slide-count"></span>
+          <button id="slide-blank" class="slide-insert" type="button" aria-label="白紙のスライドを追加" title="選んだスライドの後ろに白紙を追加" disabled>＋ 白紙</button>
+          <button id="slide-insert" class="slide-insert" type="button" title="スライドを挿入（他の講義・この講義から選ぶ）"><svg class="tool-icon" viewBox="0 0 20 20" aria-hidden="true"><path d="M10 4.5v11M4.5 10h11"/></svg><span>挿入</span></button>
+        </span>
+      </div>
+      <nav id="slide-list" aria-label="スライドの並び（右クリックでコピー・貼り付け・削除、ドラッグで並べ替え）"></nav>
+      <div class="sidebar-foot">1920 × 1080 <span>16:9</span></div>
+    </aside>
     <div id="slide-menu" class="slide-menu" role="menu" aria-label="スライドの操作" hidden>
+      <button type="button" role="menuitem" data-slide-action="blank"><span>白紙のスライドを追加</span></button>
       <button type="button" role="menuitem" data-slide-action="insert"><span>スライドを挿入…</span><kbd>ここに</kbd></button>
       <hr>
       <button type="button" role="menuitem" data-slide-action="cut"><span>切り取り</span><kbd>Ctrl X</kbd></button>
@@ -57,36 +98,99 @@
             <div class="film-progress"><div id="film-fill"></div></div>
           </section>
           <div id="canvas-tip" role="status" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 11v5M12 7.6v.1"/></svg><div><strong>自動で入る文字です</strong><p id="canvas-tip-text"></p><button id="canvas-tip-action" type="button" hidden></button></div><button id="canvas-tip-close" class="canvas-tip-close" type="button" aria-label="閉じる">×</button></div>
+          <div id="alignment-guides" aria-hidden="true"><span id="guide-x" hidden></span><span id="guide-y" hidden></span></div>
+          <div id="selection-members" aria-hidden="true"></div>
           <div id="selection-box" hidden><span id="selection-caption"></span><button id="resize-handle" aria-label="選択要素のサイズ変更"></button></div>
         </div>
-        <p class="canvas-help">ドラッグで移動 <span>·</span> ダブルクリックで文字を編集 <span>·</span> 矢印キーで微調整 <span>·</span> Deleteで選択要素を削除 <span>·</span> Escで選択解除</p>
+        <p class="canvas-help">ドラッグで移動 <span>·</span> Shift＋クリックで複数選択 <span>·</span> 右クリックで要素の操作 <span>·</span> ダブルクリックで文字を編集</p>
       </div>
-      <section class="audio-panel" aria-label="音声とナレーション">
-        <div class="audio-heading"><strong>音声と表示タイミング</strong><span id="audio-status"></span><label><input id="cue-preview" type="checkbox"> 再生位置に合わせて表示</label><button id="audio-toggle" class="audio-toggle" aria-expanded="true" aria-controls="audio-body" title="ナレーション欄をたたんで、スライドを大きく表示します"><span>原稿をたたむ</span></button></div>
-        <div class="audio-transport"><button id="audio-play" aria-label="音声を再生">▶ 試聴</button><span id="audio-time">0:00 / 0:00</span><input id="audio-seek" type="range" min="0" max="1" step="0.01" value="0" aria-label="音声の再生位置"></div>
-        <div id="audio-body"><div class="narration-row"><label for="narration-input">ナレーション<small>この欄の原稿で音声を生成します</small></label><textarea id="narration-input" rows="3" placeholder="読み上げ原稿"></textarea></div>
+      <section class="audio-panel" aria-label="原稿・音声・タイミング">
+        <div class="audio-heading"><button id="audio-toggle" class="audio-toggle" type="button" aria-expanded="false" aria-controls="audio-body">原稿・音声・タイミング</button><label><input id="cue-preview" type="checkbox"> 再生位置に合わせて表示</label></div>
+        <div id="audio-body" hidden>
+        <div class="audio-transport"><button id="audio-play" aria-label="音声を再生">▶ 試聴</button><span id="audio-time">0:00 / 0:00</span><input id="audio-seek" type="range" min="0" max="1" step="0.01" value="0" aria-label="音声の再生位置"><span id="audio-status"></span></div>
+        <div class="narration-row"><label for="narration-input">ナレーション<small>この欄の原稿で音声を生成します</small></label><textarea id="narration-input" rows="3" placeholder="読み上げ原稿"></textarea></div>
         <details id="display-narration-details" hidden><summary>表示用の原稿（音声には使いません）</summary><p>再生画面の原稿欄に表示する文章です。音声に使う文章や読み仮名は、上のナレーション欄で修正してください。</p><textarea id="display-narration-input" rows="3" aria-label="再生画面に表示する原稿"></textarea></details>
         <div class="tts-actions"><label>生成する範囲<select id="tts-scope"><option value="slide">このスライド</option><option value="changed">変更・未生成のスライド</option></select></label><button id="tts-prepare">音声を生成・更新</button><span id="tts-progress" role="status"></span></div></div>
       </section>
     </section>
     <div id="props-resizer" role="separator" aria-orientation="vertical" aria-label="右パネルの幅" aria-valuemin="260" aria-valuemax="720" tabindex="0" title="ドラッグで幅を変更・ダブルクリックで元に戻す"></div>
-    <aside class="properties-sidebar" aria-label="要素の設定">
-      <div class="panel-heading"><strong>編集パネル</strong><span class="fixed-badge">共通デザイン</span></div>
+    <aside class="properties-sidebar" aria-label="内容を編集">
+      <div class="panel-heading">
+        <strong>内容を編集</strong>
+        <button id="element-actions" type="button" title="要素の操作" aria-label="要素の操作" aria-haspopup="menu" aria-controls="canvas-element-menu" aria-expanded="false" hidden><svg class="tool-icon" viewBox="0 0 20 20" aria-hidden="true"><circle cx="4" cy="10" r="1"/><circle cx="10" cy="10" r="1"/><circle cx="16" cy="10" r="1"/></svg></button>
+      </div>
       <div id="properties-panel" class="properties-content">
-        <label class="field">編集する文字・画像<select id="element-select" aria-label="編集する文字・画像"></select></label>
-        <div id="properties-empty">スライド上の文字や画像を選ぶと、文章や配置を変更できます。</div>
+        <select id="element-select" aria-label="編集する要素"></select>
+        <p id="properties-empty">スライド上の文字や画像を選ぶと、ここで内容を編集できます。</p>
+        <button id="image-replace" type="button" hidden>画像を差し替え・トリミング</button>
+        <div id="format-shape-group" role="group" aria-label="図形の塗りつぶしと線" hidden></div>
+        <div id="shape-dimensions" role="group" aria-label="図形のサイズ" hidden></div>
+        <div id="text-fields"></div>
+        <details id="multi-properties" class="inspector-details" hidden>
+          <summary>配置と整列</summary>
+          <div class="inspector-details-body">
+            <div class="alignment-buttons"><button type="button" data-group-align="left">左揃え</button><button type="button" data-group-align="center">左右中央</button><button type="button" data-group-align="right">右揃え</button></div>
+            <div class="alignment-buttons"><button type="button" data-group-align="top">上揃え</button><button type="button" data-group-align="middle">上下中央</button><button type="button" data-group-align="bottom">下揃え</button></div>
+            <div class="alignment-buttons"><button type="button" data-group-align="space-x">横の間隔を揃える</button><button type="button" data-group-align="space-y">縦の間隔を揃える</button></div>
+          </div>
+        </details>
         <div id="element-properties" hidden>
-          <div id="text-fields"></div>
-          <section id="shape-fields" class="property-section" hidden><h2>追加した図形・文字 <small>色と文字サイズは共通デザインから選びます</small></h2><div class="number-grid"><label>色<select id="shape-color" aria-label="図形・文字の色"></select></label><label id="shape-size-field">文字の大きさ<select id="shape-size" aria-label="文字の大きさ"><option value="28">28px（本文）</option><option value="40">40px（見出し）</option></select></label><label id="shape-angle-field">角度（度）<input id="shape-angle" type="number" min="-180" max="180" step="15"></label></div><button id="shape-delete" class="danger-button">この図形・文字を削除</button></section>
-          <section class="property-section"><h2>配置 <small id="geometry-note">元の位置からの移動量</small></h2><div class="number-grid"><label><span id="position-x-label">左右の移動（px）</span><input id="position-x" type="number" step="1" min="-1920" max="1920"></label><label><span id="position-y-label">上下の移動（px）</span><input id="position-y" type="number" step="1" min="-1080" max="1080"></label><label>幅（px）<input id="element-width" type="number" step="8" min="64" max="1920" placeholder="元の幅"></label><label id="height-field">高さ（px）<input id="element-height" type="number" step="8" min="64" max="1080"></label></div><div class="alignment-buttons"><button data-align="left" title="左に揃える">左揃え</button><button data-align="center" title="中央に揃える">中央揃え</button><button data-align="right" title="右に揃える">右揃え</button></div><button id="reset-position" class="text-button">選択した文字・画像の配置を元に戻す</button></section>
-          <section id="cue-field" class="property-section" hidden><h2>表示タイミング</h2><label class="field">表示を始める時刻（秒）<input id="cue-at" type="number" min="0" step="0.1"></label><p id="cue-state" class="cue-state" hidden>未設定：スライドの最初から表示します。最終チェックで確認をお知らせします。</p><button id="cue-now">試聴中の時刻に合わせる</button><button id="cue-clear" class="text-button" hidden>タイミングを外す（最初から表示）</button></section>
+          <details id="geometry-settings" class="inspector-details">
+            <summary>配置とサイズ</summary>
+            <div class="inspector-details-body">
+              <p id="geometry-note">元の位置からの移動量</p>
+              <div id="position-fields" class="number-grid">
+                <label><span id="position-x-label">左右の移動（px）</span><input id="position-x" type="number" step="1" min="-1920" max="1920"></label>
+                <label><span id="position-y-label">上下の移動（px）</span><input id="position-y" type="number" step="1" min="-1080" max="1080"></label>
+              </div>
+              <div id="dimension-fields" class="number-grid">
+                <label><span id="element-width-label">幅（px）</span><input id="element-width" type="number" step="1" min="64" max="1920" placeholder="元の幅"></label>
+                <label id="height-field">高さ（px）<input id="element-height" type="number" step="1" min="64" max="1080"></label>
+              </div>
+              <div class="alignment-buttons"><button data-align="left" title="左に揃える">左揃え</button><button data-align="center" title="中央に揃える">中央揃え</button><button data-align="right" title="右に揃える">右揃え</button></div>
+              <button id="reset-position" class="text-button">選択した要素の配置を元に戻す</button>
+            </div>
+          </details>
+          <details id="cue-field" class="inspector-details" hidden>
+            <summary>表示タイミング <span id="cue-summary"></span></summary>
+            <div id="cue-settings-body" class="inspector-details-body">
+              <label class="field">表示を始める時刻（秒）<input id="cue-at" type="number" min="0" step="0.1"></label>
+              <p id="cue-state" class="cue-state" hidden>タイミングを指定すると、ナレーションの途中で表示できます。</p>
+              <button id="cue-now">試聴中の時刻に合わせる</button>
+              <button id="cue-clear" class="text-button" hidden>タイミングを外す（最初から表示）</button>
+            </div>
+          </details>
         </div>
-        <section class="property-section slide-properties"><h2>このスライドの設定</h2><label class="field">見出し上の補足文<input id="eyebrow-input" type="text"></label><div class="number-grid"><label>音声未生成時の表示時間（秒）<input id="planned-seconds" type="number" min="0.1" step="0.1"></label><label>次のスライドまでの間隔（秒）<input id="gap-after" type="number" min="0" step="0.1"></label></div><button id="reset-slide" class="text-button">このスライドの配置を元に戻す</button></section>
-        <section class="property-section lecture-properties"><h2>講義全体の設定 <small>全スライド共通</small></h2><label class="field">カテゴリ<select id="category-select" aria-label="講義カテゴリ"></select></label><label class="field">動き <small>多めは線と登場の動きがつき、1枚の情報量を増やせる</small><select id="motion-select" aria-label="講義の動き"><option value="">標準</option><option value="rich">多め</option></select></label><label class="field">演題番号 <small>1枚目のサムネイルの #番号</small><input id="number-input" type="number" min="0" max="9999" step="1" inputmode="numeric" aria-label="演題番号"></label></section>
-        <p class="format-note">文字の大きさや色、ロゴ、ページ番号は共通デザインを使います。<strong>**重要な言葉**</strong> のように入力すると太字になります。</p>
+        <div class="inspector-context">
+          <details id="slide-settings" class="inspector-details">
+            <summary>このスライドの設定</summary>
+            <div id="slide-settings-body" class="inspector-details-body">
+              <label class="field" id="freeform-title-field" hidden>一覧に表示するスライド名<input id="freeform-title" type="text"></label>
+              <label class="field">見出し上の補足文<input id="eyebrow-input" type="text"></label>
+              <div class="number-grid">
+                <label>音声未生成時の表示時間（秒）<input id="planned-seconds" type="number" min="0.1" step="0.1"></label>
+                <label>次のスライドまでの間隔（秒）<input id="gap-after" type="number" min="0" step="0.1"></label>
+              </div>
+              <button id="reset-slide" class="text-button">このスライドの配置を元に戻す</button>
+            </div>
+          </details>
+          <details id="lecture-settings" class="inspector-details">
+            <summary>講義全体の設定</summary>
+            <div class="inspector-details-body">
+              <label class="field">カテゴリ<select id="category-select" aria-label="講義カテゴリ"></select></label>
+              <label class="field">動き<select id="motion-select" aria-label="講義の動き"><option value="">標準</option><option value="rich">多め</option></select></label>
+              <label class="field">演題番号 <small>1枚目のサムネイルの #番号</small><input id="number-input" type="number" min="0" max="9999" step="1" inputmode="numeric" aria-label="演題番号"></label>
+            </div>
+          </details>
+        </div>
       </div>
     </aside>
   </main>
+  <div id="canvas-element-menu" class="slide-menu" role="menu" aria-label="選択要素の操作" hidden>
+    <button type="button" role="menuitem" data-element-action="duplicate"><span>複製</span><kbd>Ctrl D</kbd></button>
+    <button type="button" role="menuitem" data-element-action="front">最前面へ</button>
+    <button type="button" role="menuitem" data-element-action="back">最背面へ</button>
+  </div>
 <dialog id="lecture-browser" class="lecture-browser" aria-labelledby="browser-title">
   <div class="browser-head"><h2 id="browser-title">スライドを開く</h2><label class="browser-search"><span aria-hidden="true">⌕</span><input id="browser-search" type="search" placeholder="スライド名・演題番号・フォルダー名で検索" aria-label="スライドを検索" autocomplete="off"></label><button id="browser-close" class="browser-close" type="button" aria-label="閉じる">×</button></div>
   <div class="browser-body"><nav id="browser-tree" class="browser-tree" aria-label="カテゴリとフォルダー"></nav><section class="browser-main" aria-label="この場所のスライド"><nav id="browser-crumbs" class="browser-crumbs" aria-label="現在の場所"></nav><div id="browser-list" class="browser-list" role="listbox" aria-label="スライド"></div></section></div>

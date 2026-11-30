@@ -4,6 +4,9 @@
 import { cueState, plainText } from './core.js';
 import { renderSlide as drawSlide } from './slide-view.js';
 import { applyMotion, settleTime } from './motion.js';
+import { hasVent, ventAmbient } from './extension-stubs.js';
+import { hasPsiliCover, psiliAmbient } from './extension-stubs.js';
+import { hasCpapWaveform, cpapAmbient } from './extension-stubs.js';
 import { initSlideOverview } from './presentation-overview.js';
 import { DEFAULT_VIEW, PEN_COLORS, clampView, stageTransform, strokePath, zoomAt } from './presentation-tools.js';
 import { STALE_MS, channelName, clock, nextView, pace, plannedStart, plannedTotal, slideLength, stepProgress, toFrame, toSlide, sameFrame } from './presenter-link.js';
@@ -477,7 +480,17 @@ document.addEventListener('keydown', event => {
   if (actions[event.code]) { event.preventDefault(); actions[event.code](); }
 });
 
-function frame() { if (payload && state) { paint(currentView, state.index, displayTime()); } requestAnimationFrame(frame); }
+function frame(now) {
+  if (payload && state) {
+    const time = displayTime();
+    paint(currentView, state.index, time);
+    const slide = payload.lecture.slides[state.index];
+    if (hasVent(slide)) ventAmbient(currentView.stage.querySelector('#slide-content'), now, time, state.state === 'playing');
+    if (hasPsiliCover(slide)) psiliAmbient(currentView.stage.querySelector('#slide-content'), now, time, state.state === 'playing');
+    if (hasCpapWaveform(slide)) cpapAmbient(currentView.stage.querySelector('#slide-content'), now, time, state.state === 'playing');
+  }
+  requestAnimationFrame(frame);
+}
 requestAnimationFrame(frame);
 setInterval(() => { trackRun(); paintTimer(); paintLink(); if (!$('pv-records').hidden) paintRecords(); }, 500);
 $('pv-records-button').addEventListener('click', () => toggleRecords($('pv-records').hidden));

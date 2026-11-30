@@ -22,7 +22,8 @@ export function initEditorImages({ current, commit }) {
     const state = current();
     const allowed=IMAGE_LAYOUTS.includes(state.slide?.layout)||state.slide?.layout==='document';
     button.disabled = !state.lecture || state.busy || !allowed;
-    button.title = state.slide && !allowed ? '画像はサムネイル・要点・図と要点のページに追加できます' : '画像を追加・差し替え・トリミング';
+    button.title = state.slide && !allowed ? '画像はサムネイル・要点・図と要点・自由レイアウトのページに追加できます'
+      : state.slide?.document?.freeform ? '画像を追加' : '画像を追加・差し替え・トリミング';
   }
   function validate() {
     const missing = labelPositions.some(p => !placed.has(p.text));
@@ -64,9 +65,13 @@ export function initEditorImages({ current, commit }) {
       status(error.message?.includes('画素') ? error.message : '画像を読み込めません。PNG・JPEG・WebPのファイルを選び直してください。');
     }
   }
-  function open() {
+  function open({ add = false } = {}) {
     const state = current(); if (state.busy || !IMAGE_LAYOUTS.includes(state.slide?.layout)&&state.slide?.layout!=='document') return;
-    context = { name: state.name, slideId: state.slide.id, ...(state.blockId?{blockId:state.blockId}:{}) }; original = structuredClone(state.image ?? state.slide.image ?? {}); entry = state.entry; file = null; dataUrl = ''; labelMode = false; decoding = false; placed = new Set();
+    context = { name: state.name, slideId: state.slide.id };
+    if (!add && state.blockId) context.blockId = state.blockId;
+    original = add ? {} : structuredClone(state.image ?? state.slide.image ?? {});
+    entry = add ? null : state.entry;
+    file = null; dataUrl = ''; labelMode = false; decoding = false; placed = new Set();
     crop = structuredClone(original.crop ?? fullCrop()); labelPositions = (original.labels ?? []).map((text, i) => structuredClone((original.labelPositions ?? entry?.labels ?? []).find(p => p.text === text) ?? { text, x: .3 + i * .04, y: .5, side: 'right' }));
     placed = new Set((original.labelPositions ?? entry?.labels ?? []).filter(p => [p.x, p.y].every(n => Number.isFinite(n) && n >= 0 && n <= 1) && ['left', 'right', 'top', 'bottom'].includes(p.side)).map(p => p.text));
     labelMode = labelPositions.some(p => !placed.has(p.text));
@@ -140,6 +145,6 @@ export function initEditorImages({ current, commit }) {
   for (const id of ['image-close', 'image-cancel']) $(id).addEventListener('click', () => dialog.close());
   dialog.addEventListener('cancel', event => { if (uploading) event.preventDefault(); });
   dialog.addEventListener('close', () => { operation++; img.removeAttribute('src'); file = null; entry = null; context = null; dataUrl = ''; drag = null; button.focus(); });
-  button.addEventListener('click', open);
+  button.addEventListener('click', () => open({ add: current().slide?.document?.freeform === true }));
   return { open, sync };
 }

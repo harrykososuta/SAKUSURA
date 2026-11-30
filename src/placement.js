@@ -17,6 +17,7 @@ export function validatePlacement(slide) {
 
 export function applyPlacement(stage, slide) {
   for (const element of stage.querySelectorAll('[data-element]')) {
+    if (element.dataset.element.startsWith('shape:')) continue;
     const value = slide.placement?.[element.dataset.element] ?? {};
     const base=element._documentGeometry, unit=base?1920/slide.document.width:1;
     element.style.translate = value.x || value.y ? `${(value.x ?? 0)/unit}px ${(value.y ?? 0)/unit}px` : '';

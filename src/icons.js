@@ -11,6 +11,9 @@ export const ICONS = {
   terminal: '<rect class="f" x="5" y="8" width="38" height="32" rx="3"/><path d="M12 18l6 6-6 6"/><path class="a" d="M22 31h13"/>',
   code: '<path d="M16 14l-10 10 10 10M32 14l10 10-10 10"/><path class="a" d="M28 9l-8 30"/>',
   ai: '<path class="f" d="M24 5l4.5 14.5L43 24l-14.5 4.5L24 43l-4.5-14.5L5 24l14.5-4.5z"/><path class="a" d="M38 4v8M34 8h8"/>',
+  chatgpt: '<polygon class="f" points="24,16 31,20 31,28 24,32 17,28 17,20"/><path d="M24 16V9a6.5 6.5 0 0 1 11.2 4.5L31 20M31 20l6-3.5a6.5 6.5 0 0 1 3.3 12L31 28M31 28l6 3.5a6.5 6.5 0 0 1-8 9.8L24 32M24 32v7a6.5 6.5 0 0 1-11.2-4.5L17 28M17 28l-6 3.5a6.5 6.5 0 0 1-3.3-12L17 20M17 20l-6-3.5a6.5 6.5 0 0 1 8-9.8L24 16"/><circle class="d" cx="24" cy="24" r="2.4"/>',
+  gemini: '<path class="f" d="M21 5C21 15.5 13.5 23 3 23c10.5 0 18 7.5 18 18 0-10.5 7.5-18 18-18-10.5 0-18-7.5-18-18z"/><path class="a" d="M37 5c0 4.5-3.5 8-8 8 4.5 0 8 3.5 8 8 0-4.5 3.5-8 8-8-4.5 0-8-3.5-8-8z"/>',
+  claude: '<circle class="d" cx="24" cy="24" r="4.2"/><path d="M24 5v12M24 31v12M5 24h12M31 24h12M10.6 10.6l8.5 8.5M28.9 28.9l8.5 8.5M37.4 10.6l-8.5 8.5M19.1 28.9l-8.5 8.5"/><path class="a" d="M17 7.2l4.2 10.2M26.8 30.6L31 40.8M40.8 17l-10.2 4.2M17.4 26.8L7.2 31M31 7.2l-4.2 10.2M21.2 30.6L17 40.8M40.8 31l-10.2-4.2M17.4 21.2L7.2 17"/>',
   // データ・保存
   database: '<ellipse class="f" cx="24" cy="11" rx="15" ry="6"/><path d="M9 11v26c0 3.3 6.7 6 15 6s15-2.7 15-6V11"/><path class="a" d="M9 24c0 3.3 6.7 6 15 6s15-2.7 15-6"/>',
   server: '<rect class="f" x="7" y="6" width="34" height="15" rx="3"/><rect class="f" x="7" y="27" width="34" height="15" rx="3"/><circle class="d" cx="14" cy="13.5" r="2.4"/><circle class="d" cx="14" cy="34.5" r="2.4"/><path d="M22 13.5h12M22 34.5h12"/>',
@@ -73,6 +76,17 @@ export const ICONS = {
   diffusion: '<path d="M24 5v38" stroke-dasharray="3 5"/><circle class="d" cx="10" cy="13" r="2.8"/><circle class="d" cx="16" cy="22" r="2.8"/><circle class="d" cx="9" cy="31" r="2.8"/><circle class="d" cx="15" cy="39" r="2.8"/><circle class="d" cx="36" cy="35" r="2.8"/><path class="a" d="M17 30h19M32 26l4 4-4 4"/>',
   filtration: '<path class="f" d="M15 9C11 15 7 19 7 24.5a8 8 0 0 0 16 0C23 19 19 15 15 9z"/><path d="M29 5v38"/><path class="a" d="M17 36h24M37 32l4 4-4 4"/><path class="a" d="M33 12h6M33 20h6"/>',
   heart: '<path class="f" d="M24 41C12 32 6 25 6 17.5a9 9 0 0 1 18-3 9 9 0 0 1 18 3C42 25 36 32 24 41z"/><path class="a" d="M11 23h7l3-5 4 9 3-4h9"/>',
+
+
+
+
+
+
+
+
+
+
+
   // 連絡・確認・支払い
   mail: '<rect class="f" x="5" y="10" width="38" height="28" rx="3"/><path d="M5 13l19 14 19-14"/><path class="a" d="M5 36l13-11M43 36L30 25"/>',
   chat: '<path class="f" d="M6 9h36v22H20l-9 8v-8H6z"/><path class="a" d="M13 17h22M13 23h14"/>',
@@ -83,7 +97,7 @@ export const ICONS = {
 };
 export const ICON_NAMES = Object.keys(ICONS);
 // アイコンを置けるレイアウト（図解の各ブロック）。chat・code・message・title は対象外。
-export const ICON_LAYOUTS = ['agenda', 'statement', 'flow', 'steps', 'compare', 'table', 'bars', 'timeline', 'cycle', 'stack', 'takehome'];
+export const ICON_LAYOUTS = ['agenda', 'statement', 'figure', 'flow', 'steps', 'compare', 'table', 'bars', 'timeline', 'cycle', 'stack', 'takehome'];
 
 // <span class="block-icon"><svg>…</svg></span> を作る（ブラウザ専用）。
 export function iconElement(name) {

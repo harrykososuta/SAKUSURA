@@ -1,9 +1,17 @@
 import { loadLectureOptions } from './lecture-picker.js';
 import { initLectureBrowser } from './lecture-browser.js';
-import { LecturePlayer, cueState, formatTime, plainText } from './core.js';
+import { LecturePlayer, cueState, formatTime, plainText, subtitleCues, subtitleAt } from './core.js';
 import { renderSlide as drawSlide } from './slide-view.js';
 import { applyMotion, settleTime } from './motion.js';
 import { hasHdCircuit, hdCircuitAmbient } from './hd-circuit-motion.js';
+import { ambientHemodialysisWorkbench } from './extension-stubs.js';
+import { ambientHemodialysisExchange } from './extension-stubs.js';
+import { hasVent, ventAmbient } from './extension-stubs.js';
+import { hasPvloop, pvloopAmbient } from './extension-stubs.js';
+import { hasP01, p01Ambient } from './extension-stubs.js';
+import { hasLpv, lpvAmbient } from './extension-stubs.js';
+import { hasCpap, cpapAmbient } from './extension-stubs.js';
+import { hasPsiliCover, psiliAmbient } from './extension-stubs.js';
 import { initPresentationPointer } from './presentation-pointer.js';
 import { PEN_COLORS, initPresentationTools } from './presentation-tools.js';
 import { initPresentationBar } from './presentation-bar.js';
@@ -144,9 +152,23 @@ function revealEntry(entry) {
   else if (bottom > list.scrollTop + list.clientHeight) list.scrollTop = bottom - list.clientHeight + 8;
 }
 
+// 字幕：講義に subtitles: true があるときだけ、台本の文を音声の発話区間に合わせて下部に出す（再生・録画・動画の書き出しで共通）。
+let subtitles = [];
+function prepareSubtitles(p) {
+  const audio = !p.preview && payload?.audio[p.slide.id];
+  subtitles = p.lecture.subtitles ? subtitleCues(p.slide.narration, audio?.ready ? audio.speechStart : 0, audio?.ready ? audio.speechEnd : p.slide.plannedSeconds) : [];
+}
+function showSubtitle(p) {
+  const text = subtitles.length ? subtitleAt(subtitles, p.time) : '';
+  const box = $('subtitle');
+  if (box.textContent !== text) box.textContent = text;
+  box.hidden = !text;
+}
+
 function renderSlide(p) {
   if (renderedSlide === p.slide) return;
   renderedSlide = p.slide;
+  prepareSubtitles(p);
   drawSlide($('stage'), p.lecture, p.index, payload?.images);
   tools.slideChanged(p.slide.id);
   $('narration').textContent = p.slide.narration || 'ナレーションなし';
@@ -166,6 +188,7 @@ function render(p) {
   const visible = cueState(p.slide.cues, p.time);
   document.querySelectorAll('[data-block]').forEach(element => element.classList.toggle('visible', visible.has(element.dataset.block)));
   applyMotion($('stage'), p.lecture, p.slide, p.time, p.duration, { frames });
+  showSubtitle(p);
   $('seek').value = p.time;
   $('slide-time').textContent = `${formatTime(p.time)} / ${formatTime(p.duration)}`;
   $('total-time').textContent = `全体 ${formatTime(p.elapsed)} / ${formatTime(p.total)}`;
@@ -197,8 +220,10 @@ async function loadLecture(name) {
     payload = result;
     selectedLecture = name;
     lectureRev++;
-    $('library-link').href = `/library?lecture=${encodeURIComponent(name)}`;
-    $('edit-link').href = `/editor?lecture=${encodeURIComponent(name)}`;
+    const url = new URL(location.href);
+    const lectureQuery = `?lecture=${encodeURIComponent(name)}${url.searchParams.get('from') === 'library' ? '&from=library' : ''}`;
+    $('library-link').href = `/library${lectureQuery}`;
+    $('edit-link').href = `/editor${lectureQuery}`;
     renderedSlide = null;
     // 音声が1枚もない講義は、そのままでは再生できないので無音リハーサルで開く。音声のある講義へ移ったら戻す。
     const anyAudio = Object.values(payload.audio).some(item => item.ready);
@@ -210,7 +235,7 @@ async function loadLecture(name) {
     void trackExport(name);
     $('readiness').textContent = `音声準備 ${ready} / ${payload.lecture.slides.length}枚。${ready < payload.lecture.slides.length ? '未生成のスライドは無音リハーサルで確認できます。' : 'すべての音声を確認しました。'}`;
     player = new LecturePlayer({ ...payload, media, preview: $('preview').checked, settle: (slide, at, duration) => settleTime(payload.lecture, slide, at, duration), onChange: render, onError: error => errors(error.message) });
-    const url = new URL(location.href); url.searchParams.set('lecture', name); history.replaceState(null, '', url);
+    url.searchParams.set('lecture', name); history.replaceState(null, '', url);
     document.title = windowTitle();
   } catch (error) { errors(error.message); $('status').textContent = '読み込みに失敗しました'; }
 }
@@ -539,8 +564,21 @@ document.addEventListener('visibilitychange', () => { if (document.hidden && pla
 // 血液透析の回路図は、再生前・再生後・全画面の発表中も流れを止めない。一時停止中と書き出し中は再生位置どおりに止める。
 const recordedRun = new URLSearchParams(location.search).get('record') === '1';
 function ambientFlow(now) {
-  if (!player || frames || recordedRun || !hasHdCircuit(player.slide)) return;
-  const content = $('stage').querySelector('#slide-content'), seconds = now / 1000;
+  if (!player || frames || recordedRun) return;
+  const slide = player.slide;
+  const dialysis = slide.animation?.type !== 'none' && presenting() && !player.active ? slide.hemodialysisCircuit?.kind : null;
+  if (dialysis !== 'workbench' && dialysis !== 'exchange' && !hasVent(slide) && !hasPvloop(slide) && !hasP01(slide) && !hasLpv(slide) && !hasCpap(slide) && !hasPsiliCover(slide) && !hasHdCircuit(slide)) return;
+  const content = $('stage').querySelector('#slide-content');
+  if (dialysis === 'workbench') ambientHemodialysisWorkbench(content, now / 1000);
+  if (dialysis === 'exchange') ambientHemodialysisExchange(content, now / 1000);
+  if (hasVent(slide)) ventAmbient(content, now, player.time, player.state === 'playing');
+  if (hasPvloop(slide)) pvloopAmbient(content, now, player.time, player.state === 'playing');
+  if (hasP01(slide)) p01Ambient(content, now, player.time, player.state === 'playing');
+  if (hasLpv(slide)) lpvAmbient(content, now, player.time, player.state === 'playing');
+  if (hasCpap(slide)) cpapAmbient(content, now, player.time, player.state === 'playing');
+  if (hasPsiliCover(slide)) psiliAmbient(content, now, player.time, player.state === 'playing');
+  if (!hasHdCircuit(slide)) return;
+  const seconds = now / 1000;
   if (player.state === 'ready' && player.time === 0) hdCircuitAmbient(content, player.slide, seconds, { idle: true });
   else if (player.state === 'ended') hdCircuitAmbient(content, player.slide, seconds);
   else if (player.state === 'paused' && document.fullscreenElement) hdCircuitAmbient(content, player.slide, seconds, { time: player.time });

@@ -29,7 +29,7 @@ const PAGE_COMMANDS = {
     ['slide-insert', 'スライドを挿入', 'そうにゅう 他の講義 コピー insert'],
     ['tts-prepare', '音声を生成・更新', 'tts 音声 なれーしょん'],
     ['fit', '画面に合わせる', 'ずーむ fit'],
-    ['audio-toggle', 'ナレーション欄の表示 / 非表示', 'なれーしょん 原稿'],
+    ['audio-toggle', '原稿・音声・タイミングを開閉', 'なれーしょん ナレーション'],
     ['download', 'JSONを控える', 'json ばっくあっぷ'],
   ],
   other: [],

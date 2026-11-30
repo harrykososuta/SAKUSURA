@@ -1,7 +1,9 @@
 import { plainText } from './core.js';
 import { jobLine } from './job-format.js';
+import { setupLectureStart } from './lecture-start.js';
 
 const $ = id => document.getElementById(id);
+setupLectureStart();
 const LABELS = { images: '画像待ち', audio: '音声待ち', validation: '検証待ち', ready: '完成', exported: '書き出し済み' };
 const DOTS = { images: '#c79763', audio: '#9387bb', validation: '#779bbb', ready: '#729c81', exported: '#6a9e98' };
 // カードの補足：待ち状態は次の作業、完了側は使い道を示す。

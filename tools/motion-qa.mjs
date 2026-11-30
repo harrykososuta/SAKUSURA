@@ -33,7 +33,8 @@ try {
   const open = async (path, ready) => { await send('Page.navigate', { url: base + path }); await until(() => cdp.evaluate(ready), '画面を読み込めません'); await cdp.evaluate('document.fonts.ready'); await sleep(100); };
   const shot = async file => { const png = await send('Page.captureScreenshot', { format: 'png' }); await writeFile(join(reports, file), Buffer.from(png.data, 'base64')); report.screenshots.push(`reports/motion/${file}`); };
   await open(`/editor?lecture=${name}`, '!!window.slideEditor?.lecture');
-  await cdp.evaluate(`document.querySelector('.animation-settings').open=true;var s=document.getElementById('animation-type');s.value='focus';s.dispatchEvent(new Event('change'))`);
+  await cdp.evaluate(`document.querySelector('#slide-settings > summary').click();document.querySelector('.animation-settings > summary').click();var s=document.getElementById('animation-type');s.value='focus';s.dispatchEvent(new Event('change'))`);
+  assert.equal(await cdp.evaluate("document.getElementById('animation-preview').checkVisibility()"), true);
   assert.equal(await cdp.evaluate('slideEditor.lecture.slides[0].animation.type'), 'focus');
   assert.equal(await cdp.evaluate('document.getElementById("animation-limit-field").checkVisibility()'), false);
   await cdp.evaluate('document.getElementById("animation-preview").click()');
@@ -41,7 +42,8 @@ try {
   await cdp.evaluate('document.getElementById("animation-preview").click()');
   const stopped = await cdp.evaluate('document.getElementById("audio-seek").value'); await sleep(160);
   assert.equal(await cdp.evaluate('document.getElementById("audio-seek").value'), stopped);
-  await cdp.evaluate(`slideEditor.select('block:b');var v=document.getElementById('animation-verdict');v.value='pass';v.dispatchEvent(new Event('change'))`);
+  await cdp.evaluate(`slideEditor.select('block:b');document.querySelector('#cue-field > summary').click();var v=document.getElementById('animation-verdict');v.value='pass';v.dispatchEvent(new Event('change'))`);
+  assert.equal(await cdp.evaluate("document.getElementById('animation-verdict').checkVisibility()"), true);
   assert.deepEqual(await cdp.evaluate('slideEditor.lecture.slides[0].animation.verdicts'), [{ target: 'b', result: 'pass' }]);
   assert.equal(await cdp.evaluate('slideEditor.save()'), true);
   await cdp.evaluate("document.querySelector('.animation-settings').scrollIntoView({block:'center'})");

@@ -1,4 +1,13 @@
+import { validateLqtsFigure } from './extension-stubs.js';
+import { validateKawasakiFigure } from './extension-stubs.js';
+import { validateSvtFigure } from './extension-stubs.js';
+import { validateAf63 } from './extension-stubs.js';
+import { validateDeepDiagram } from './extension-stubs.js';
+import { validateAv62 } from './extension-stubs.js';
+import { validateSss61 } from './extension-stubs.js';
 import { validatePlacement } from './placement.js';
+import { canvasLayerKeys } from './editor-elements.js';
+import { validateFormatting } from './formatting.js';
 import { validateShapes } from './shapes.js';
 import { ICONS, ICON_LAYOUTS } from './icons.js';
 import { validCrop } from './image-data.js';
@@ -48,10 +57,44 @@ import { validateCauses58 } from './extension-stubs.js';
 import { validateGifSprite } from './extension-stubs.js';
 import { validateDocument } from './document-layout.js';
 import { validateHemodialysis } from './extension-stubs.js';
+import { validateLlmPredict } from './extension-stubs.js';
+import { validatePacemakerMotion } from './extension-stubs.js';
+import { validateCapno } from './extension-stubs.js';
+import { validateSpiro } from './extension-stubs.js';
+import { validateVent } from './extension-stubs.js';
+import { validatePsili } from './extension-stubs.js';
+import { validatePvloop } from './extension-stubs.js';
+import { validateP01 } from './extension-stubs.js';
+import { validateLpv } from './extension-stubs.js';
+import { validateCpap } from './extension-stubs.js';
 
 // Browser / Node 共通。秒数はすべてスライド内の音声再生位置です。
 export const clamp = (value, min, max) => Math.max(min, Math.min(max, value));
 export const cueState = (cues, time) => new Set(cues.filter(cue => cue.at <= time).map(cue => cue.target));
+
+// 字幕（lecture.subtitles: true）：台本（narration）を文ごとに分け、発話の区間（speechStart〜speechEnd）に文字数で割り振る。
+// 1行に収まらない長い文は、なるべく中央に近い読点で2つに分ける。音声がないときは 0〜予定秒数に割り振る。
+const SUBTITLE_MAX = 36;
+function splitSubtitle(sentence) {
+  if (sentence.length <= SUBTITLE_MAX) return [sentence];
+  const commas = [...sentence.matchAll(/[、，,]/g)].map(m => m.index + 1).filter(i => i > 4 && i < sentence.length - 4);
+  if (!commas.length) return [sentence];
+  const cut = commas.reduce((best, i) => Math.abs(i - sentence.length / 2) < Math.abs(best - sentence.length / 2) ? i : best);
+  return [...splitSubtitle(sentence.slice(0, cut)), ...splitSubtitle(sentence.slice(cut))];
+}
+export function subtitleCues(narration, start, end) {
+  const text = plainText(narration).trim();
+  if (!text || !(end > start)) return [];
+  const parts = (text.match(/[^。！？!?]+[。！？!?」』）)]*|[^。！？!?]+$/g) ?? [text]).flatMap(s => splitSubtitle(s.trim())).filter(Boolean);
+  const total = parts.reduce((sum, part) => sum + part.length, 0);
+  let at = start;
+  return parts.map(part => {
+    const from = at;
+    at += (end - start) * part.length / total;
+    return { from: +from.toFixed(3), to: +at.toFixed(3), text: part.replace(/[。、，,]$/, '') };
+  });
+}
+export const subtitleAt = (cues, time) => cues.find(cue => time >= cue.from && time < cue.to)?.text ?? '';
 export const formatTime = seconds => {
   const value = Math.max(0, Math.floor(Number(seconds) || 0));
   return `${Math.floor(value / 60)}:${String(value % 60).padStart(2, '0')}`;
@@ -129,8 +172,9 @@ export const emphasisParts = value => String(value ?? '').split('**').map((text,
 // 改行は日本語ならそのまま詰め、英数字どうしの間だけ空白にする。
 // 講義ごとのCSS（lecture.theme.css）：「LLMにおまかせ」のデザインや、CSSで保存したデザインテンプレート。
 // スライドの外（編集画面・再生画面の操作部分）を変えないよう、規則のセレクターはすべて #stage から始める。
-// 外部の読み込み（@import・url() の http など）とスクリプトは使えない。url() は data: だけ。
+// 外部の読み込み（@import・url() の http など）とスクリプトは使えない。url() は data: と /design-assets/ だけ。
 export const THEME_CSS_MAX = 60000;
+const SAFE_THEME_ASSET = /^\/design-assets\/[a-zA-Z0-9][a-zA-Z0-9/_-]*\.(png|jpg|jpeg|webp|svg)$/i;
 const splitSelectors = prelude => {
   const parts = []; let depth = 0, current = '';
   for (const char of prelude) {
@@ -146,7 +190,13 @@ export function validateThemeCss(css) {
   if (css.length > THEME_CSS_MAX) errors.push(`theme.css は${THEME_CSS_MAX}文字以内です`);
   const text = css.replace(/\/\*[\s\S]*?\*\//g, '');
   if (/@import|<\/?style|<script|javascript:|expression\s*\(|behavior\s*:/i.test(text)) errors.push('theme.css に @import・<style>・スクリプトは使えません');
-  if (/url\(\s*['"]?\s*(?!data:)/i.test(text)) errors.push('theme.css の url() は data: だけ使えます（外部やファイルは読み込めません）');
+  for (const match of text.matchAll(/url\(\s*(?:'([^']*)'|"([^"]*)"|([^)]*))\s*\)/gi)) {
+    const ref = (match[1] ?? match[2] ?? match[3] ?? '').trim();
+    if (/^data:/i.test(ref)) continue;
+    if (SAFE_THEME_ASSET.test(ref) && !ref.includes('..') && !ref.includes('//')) continue;
+    errors.push('theme.css の url() は data: と /design-assets/ だけ使えます（外部や他のファイルは読み込めません）');
+    break;
+  }
   // 波かっこの階層をたどり、規則（rule）のセレクターと @規則 を確かめる。@media などの中の規則も同じ。
   const stack = []; let prelude = '';
   for (const char of text) {
@@ -238,6 +288,7 @@ export function validateLecture(lecture) {
   if (!Number.isFinite(lecture.targetSeconds) || lecture.targetSeconds <= 0) errors.push('targetSeconds は正の秒数です');
   if (lecture.category !== undefined && !validCategoryId(lecture.category)) errors.push(`category はカテゴリID（${[...Object.keys(CATEGORIES), 'designs/category-presets.json で追加したID'].join(' / ')}）です`);
   if (lecture.motion !== undefined && lecture.motion !== 'rich') errors.push('motion は "rich"（動き多め）だけです。標準の動きでは書きません');
+  if (lecture.subtitles !== undefined && lecture.subtitles !== true) errors.push('subtitles は true だけです（字幕を出さないときは書きません）');
   // 作成時にユーザーが選んだデザイン（標準 sakusura-standard または「デザイン」画面で保存した design-<UUID>）。
   if (lecture.design !== undefined && !/^(sakusura-standard|llm|design-[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$/.test(lecture.design)) errors.push('design は sakusura-standard・llm（LLMにおまかせ）・design-<UUID> のどれかです（npm run designs で一覧）');
   if (lecture.rules !== undefined && !['sakusura', 'free'].includes(lecture.rules)) errors.push('rules は sakusura（SAKUSURAの構成ルールを守る）か free（構成も自由）です');
@@ -246,7 +297,7 @@ export function validateLecture(lecture) {
     if (!lecture.theme || typeof lecture.theme !== 'object' || Object.keys(lecture.theme).some(key => key !== 'css')) errors.push('theme は { "css": "..." } です（npm run theme で theme.css から取り込み）');
     else errors.push(...validateThemeCss(lecture.theme.css));
   }
-  if (lecture.source !== undefined &&!/^input\/[^\\/]+\.(pdf|docx|pptx|html)$/i.test(lecture.source)) errors.push('source は input/ に置いたPDF・Word・PowerPoint・HTMLのパスです');
+  if (lecture.source !== undefined &&!/^input\/[^\\/]+\.(pdf|docx|pptx|html|md)$/i.test(lecture.source)) errors.push('source は input/ に置いたPDF・Word・PowerPoint・HTML・Markdownのパスです');
   if (!Array.isArray(lecture.slides) || !lecture.slides.length) return [...errors, 'slides が必要です'];
   const ids = new Set();
   for (const [index, slide] of lecture.slides.entries()) {
@@ -267,9 +318,24 @@ export function validateLecture(lecture) {
     errors.push(...validatePlacement(slide).map(error => `${label}: ${error}`));
     errors.push(...validateShapes(slide).map(error => `${label}: ${error}`));
     errors.push(...validateDocument(slide).map(error => `${label}: ${error}`));
+    errors.push(...validateFormatting(slide).map(error => `${label}: ${error}`));
+    if (slide.elementOrder !== undefined) {
+      const allowed = new Set(canvasLayerKeys(slide));
+      if (!Array.isArray(slide.elementOrder) || new Set(slide.elementOrder).size !== slide.elementOrder.length || slide.elementOrder.some(key => !allowed.has(key))) {
+        errors.push(`${label}: elementOrder は有効な要素を重ね順に並べます`);
+      }
+    }
     if (!text(slide.title)) errors.push(`${label}: title が必要`);
     if (typeof slide.narration !== 'string') errors.push(`${label}: narration は文字列`);
     for (const key of ['ttsText', 'style', 'eyebrow', 'imageSeries']) if (slide[key] !== undefined && typeof slide[key] !== 'string') errors.push(`${label}: ${key} は文字列`);
+    if (slide.characters !== undefined) {
+      const ch = slide.characters;
+      if (!ch || typeof ch !== 'object' || Array.isArray(ch) || Object.keys(ch).some(k => !['left', 'right'].includes(k))) {
+        errors.push(`${label}: characters は { left, right } です`);
+      } else {
+        for (const side of ['left', 'right']) if (ch[side] !== undefined && !/^[a-z0-9][a-z0-9_-]*$/.test(ch[side])) errors.push(`${label}: characters.${side} は半角英数字のポーズIDです`);
+      }
+    }
     if (slide.ttsVoice !== undefined && !/^voice_[a-zA-Z0-9_-]+$/.test(slide.ttsVoice)) errors.push(`${label}: ttsVoice は永続カスタムボイスID（voice_…。一覧は npm run voices）`);
     if (slide.ttsModel !== undefined && !/^gemini-[a-z0-9.-]+-tts$/.test(slide.ttsModel)) errors.push(`${label}: ttsModel は gemini-…-tts のモデル名（例: gemini-3.8-flash-tts）`);
     if (slide.transition !== undefined && (typeof slide.transition !== 'boolean' || slide.layout !== 'compare')) errors.push(`${label}: transition は compare で使う true / false`);
@@ -293,8 +359,8 @@ export function validateLecture(lecture) {
     if (!Number.isFinite(slide.plannedSeconds) || slide.plannedSeconds <= 0) errors.push(`${label}: plannedSeconds は正の秒数`);
     if (!Number.isFinite(slide.gapAfter) || slide.gapAfter < 0) errors.push(`${label}: gapAfter は0以上の秒数`);
     if (!LAYOUTS.includes(slide.layout)) errors.push(`${label}: layout は ${LAYOUTS.join(' / ')}`);
-    // 一文スライド（message）だけは見出しのみで、blocks を空にできる。
-    if (!Array.isArray(slide.blocks) || (!slide.blocks.length && slide.layout !== 'message')) { errors.push(`${label}: blocks が必要`); continue; }
+    const emptyBlocksAllowed = slide.layout === 'message' || slide.layout === 'document' && slide.document?.freeform === true;
+    if (!Array.isArray(slide.blocks) || (!slide.blocks.length && !emptyBlocksAllowed)) { errors.push(`${label}: blocks が必要`); continue; }
     const targets = new Set();
     errors.push(...validateAnimation(slide).map(error => `${label}: ${error}`));
     if (slide.composition !== undefined && (COMPOSITIONS[slide.composition]?.layout !== slide.layout || slide.blocks.length !== (COMPOSITIONS[slide.composition]?.count ?? {profile:4,system:7,lanes:4,journey:4,recovery:8}[slide.composition]))) errors.push(`${label}: composition の配置・レイアウト・ブロック数を確認してください`);
@@ -337,10 +403,27 @@ export function validateLecture(lecture) {
   errors.push(...validateCalcium56(slide).map(error=>`${label}: ${error}`));
   errors.push(...validateTdp57(slide).map(error=>`${label}: ${error}`));
   errors.push(...validateCauses58(slide).map(error=>`${label}: ${error}`));
+  errors.push(...validateSss61(slide).map(error=>`${label}: ${error}`));
+  errors.push(...validateAv62(slide).map(error=>`${label}: ${error}`));
+  errors.push(...validateAf63(slide).map(error=>`${label}: ${error}`));
+  errors.push(...validateDeepDiagram(slide).map(error => `${label}: ${error}`));
+  errors.push(...validateSvtFigure(slide).map(error=>`${label}: ${error}`));
+  errors.push(...validateLqtsFigure(slide).map(error=>`${label}: ${error}`));
+  errors.push(...validateKawasakiFigure(slide).map(error=>`${label}: ${error}`));
     errors.push(...validateHemodialysis(slide).map(error=>`${label}: ${error}`));
     errors.push(...validateGifSprite(slide).map(error=>`${label}: ${error}`));
     errors.push(...validateEcgLeads(slide).map(error=>`${label}: ${error}`));
     errors.push(...validateSqliteDiagram(slide).map(error=>`${label}: ${error}`));
+    errors.push(...validateLlmPredict(slide).map(error=>`${label}: ${error}`));
+    errors.push(...validatePacemakerMotion(slide).map(error=>`${label}: ${error}`));
+    errors.push(...validateCapno(slide).map(error=>`${label}: ${error}`));
+    errors.push(...validateSpiro(slide).map(error=>`${label}: ${error}`));
+    errors.push(...validateVent(slide).map(error=>`${label}: ${error}`));
+    errors.push(...validatePsili(slide).map(error=>`${label}: ${error}`));
+    errors.push(...validatePvloop(slide).map(error=>`${label}: ${error}`));
+    errors.push(...validateP01(slide).map(error=>`${label}: ${error}`));
+    errors.push(...validateLpv(slide).map(error=>`${label}: ${error}`));
+    errors.push(...validateCpap(slide).map(error=>`${label}: ${error}`));
     if (slide.layout === 'table') {
       const columns = slide.columns;
       if (!Array.isArray(columns) || columns.length < TABLE_COLUMNS[0] || columns.length > TABLE_COLUMNS[1] || !columns.every(text)) errors.push(`${label}: table の columns は ${TABLE_COLUMNS[0]}〜${TABLE_COLUMNS[1]}列の見出し文字列です`);
@@ -385,7 +468,7 @@ export function validateLecture(lecture) {
       if (block.row !== undefined && slide.layout !== 'stack') errors.push(`${label}: row は層の図（stack）だけに使えます`);
       // フロー図の各段階・比較の各列に添える小さな絵（手技の手順など）。Codexが生成する。
       if (block.image !== undefined) {
-        if (!['flow', 'compare', 'table', 'document'].includes(slide.layout)) errors.push(`${label}: block.image はフロー図・比較・表・自由レイアウトで使えます`);
+        if (!['statement', 'flow', 'compare', 'table', 'document'].includes(slide.layout)) errors.push(`${label}: block.image は要点・フロー図・比較・表・自由レイアウトで使えます`);
         if (!block.image || typeof block.image !== 'object' || !text(block.image.alt) || !text(block.image.prompt)) errors.push(`${label}: block.image は alt と prompt が必要`);
         else if (block.image.file !== undefined && !/^[a-zA-Z0-9][a-zA-Z0-9_-]*\.(png|jpg|webp)$/.test(block.image.file)) errors.push(`${label}: block.image.file は英数字の .png / .jpg / .webp`);
         if(block.image?.crop!==undefined&&!validCrop(block.image.crop))errors.push(`${label}: block.image.crop は画像内の x・y・width・height（0〜1）です`);
@@ -561,7 +644,15 @@ export class LecturePlayer {
   }
   step(direction) {
     const times = slide => [...new Set(slide.cues.map(cue => cue.at))].sort((a, b) => a - b);
-    const show = time => this.showAt(time);
+    const show = time => {
+      if (direction < 0 && this.slide.layout === 'document') {
+        // 後退では、直前の要点をフェードの開始位置ではなく表示済みの状態に戻す。
+        const settled = Math.min(this.duration, this.settle(this.slide, time, this.duration));
+        const next = times(this.slide).find(at => at > time) ?? Infinity;
+        if (settled < next) time = settled;
+      }
+      this.showAt(time);
+    };
     const current = times(this.slide);
     if (direction > 0) {
       const next = current.find(at => at > this.time);

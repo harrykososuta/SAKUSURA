@@ -25,6 +25,16 @@ test('追加した図形・文字：共通デザインの色・文字サイズ�
   slide.shapes = ['text', 'rect', 'circle', 'arrow', 'line'].map((kind, i) => newShape(kind, `shape-${i + 1}`));
   slide.shapes[3].angle = -45;
   assert.deepEqual(validateLecture(lecture), []);
+  const arrow = slide.shapes[3];
+  arrow.height = 96;
+  assert.deepEqual(validateLecture(lecture), []);
+  arrow.height = 12;
+  assert.match(validateLecture(lecture).join(), /shape-4: height は16〜1080/);
+  arrow.y = 1060; arrow.height = 96;
+  assert.match(validateLecture(lecture).join(), /shape-4: 下端/);
+  delete arrow.height;
+  assert.deepEqual(validateLecture(lecture), []);
+  arrow.y = 524;
   slide.cues.push({ at: 0, target: 'shape-2' });
   assert.deepEqual(validateLecture(lecture), []);
   slide.shapes[0].color = 'accent';

@@ -1,3 +1,9 @@
+import { updateLqtsFigure } from './extension-stubs.js';
+import { updateKawasakiFigure } from './extension-stubs.js';
+import { updateSvtFigure } from './extension-stubs.js';
+import { af63Plan, applyAf63 } from './extension-stubs.js';
+import { av62Plan, applyAv62 } from './extension-stubs.js';
+import { sss61Plan, applySss61 } from './extension-stubs.js';
 // アニメーション（動き多め 向け）。すべて「スライド内の音声の再生位置（秒）」から計算する。
 // 独自の時計を持たないので、停止・再開・巻き戻し・動画の書き出し（1コマずつ撮影）で同じ絵になる。
 //  - 動き多め の全スライド：要点が出るときに線が引かれ横から入る（enter）。一文スライド・表紙は線とマーカーが引かれる（intro）。
@@ -53,6 +59,16 @@ import { tdp57Plan, applyTdp57 } from './extension-stubs.js';
 import { causes58Plan, applyCauses58 } from './extension-stubs.js';
 import { hasGifSprite, gifSpritePlan, applyGifSprite } from './extension-stubs.js';
 import { hasHemodialysis, hemodialysisPlan, applyHemodialysis } from './extension-stubs.js';
+import { hasLlmPredict, llmPredictPlan, applyLlmPredict } from './extension-stubs.js';
+import { hasPacemakerMotion, pacemakerMotionPlan, applyPacemakerMotion } from './extension-stubs.js';
+import { hasCapno, capnoPlan, applyCapno } from './extension-stubs.js';
+import { hasSpiro, spiroPlan, applySpiro } from './extension-stubs.js';
+import { hasVent, ventPlan, applyVent } from './extension-stubs.js';
+import { hasPsili, hasPsiliCover, psiliPlan, applyPsili } from './extension-stubs.js';
+import { hasPvloop, pvloopPlan, applyPvloop } from './extension-stubs.js';
+import { hasP01, p01Plan, applyP01 } from './extension-stubs.js';
+import { hasLpv, lpvPlan, applyLpv } from './extension-stubs.js';
+import { hasCpap, hasCpapWaveform, cpapPlan, applyCpap } from './extension-stubs.js';
 import {hasDocumentGroups,documentGroupPlan,applyDocumentGroups} from './document-layout.js';
 
 const FADE = 0.25; // CSSの .reveal と同じ長さ
@@ -78,15 +94,15 @@ const optedFlow = slide => slide.layout === 'flow' && slide.animation?.type === 
 const flowBlocks = slide => slide.animation?.targets
   ? slide.animation.targets.map(id => slide.blocks.find(block => block.id === id)).filter(Boolean)
   : slide.blocks;
-export const hasMotion = (lecture, slide) => slide.animation?.type !== 'none' && (hasGifSprite(slide) || hasDocumentGroups(slide) || hasHdCircuit(slide) || hasHemodialysis(slide) || hasEcgAxis(slide) || hasEcgTransition(slide) || hasBundleBlock(slide) || hasFascicular(slide) || hasVentricularHypertrophy(slide) || hasLvhDetail(slide) || hasLvhCriteria(slide) || hasHcm(slide) || hasTrifascicular(slide) || hasRvh(slide) || hasBvh(slide) || hasAcs(slide) || hasAvDelay(slide) || hasLgl(slide) || hasWpwOrigin(slide) || hasWpwTypes(slide) || hasWpwMotion(slide) || hasEcgMeasure(slide) || hasEcgLeads(slide) || hasEcgVector(slide) || hasConduction(slide) || hasAnatomyFocus(slide) || hasEcgWaveform(slide) || usesPresentationMotion(lecture, slide) || ['chat', 'bars', 'code', 'timeline', 'cycle'].includes(slide.layout) || richMotion(lecture, slide) || optedFlow(slide));
+export const hasMotion = (lecture, slide) => hasVent(slide) || hasPvloop(slide) || hasP01(slide) || hasLpv(slide) || hasCpap(slide) || hasPsiliCover(slide) || slide.animation?.type !== 'none' && (hasPsili(slide) || hasSpiro(slide) || hasCapno(slide) || hasLlmPredict(slide) || hasGifSprite(slide) || hasDocumentGroups(slide) || hasHdCircuit(slide) || hasHemodialysis(slide) || hasEcgAxis(slide) || hasEcgTransition(slide) || hasBundleBlock(slide) || hasFascicular(slide) || hasVentricularHypertrophy(slide) || hasLvhDetail(slide) || hasLvhCriteria(slide) || hasHcm(slide) || hasTrifascicular(slide) || hasRvh(slide) || hasBvh(slide) || hasAcs(slide) || hasAvDelay(slide) || hasLgl(slide) || hasWpwOrigin(slide) || hasWpwTypes(slide) || hasWpwMotion(slide) || hasEcgMeasure(slide) || hasEcgLeads(slide) || hasEcgVector(slide) || hasConduction(slide) || hasAnatomyFocus(slide) || hasEcgWaveform(slide) || usesPresentationMotion(lecture, slide) || ['chat', 'bars', 'code', 'timeline', 'cycle'].includes(slide.layout) || richMotion(lecture, slide) || optedFlow(slide));
 
 // 動きの一覧：{ kind, target, cue（きっかけのcue時刻）, start, end }。音声の終わりまでに収める。
 export function motionPlan(lecture, slide, duration) {
   if(hasDocumentGroups(slide))return documentGroupPlan(slide,duration);
   if (hasHdCircuit(slide)) return hdCircuitPlan(slide, duration);
   if (hasHemodialysis(slide)) return hemodialysisPlan(slide, duration);
-  if (!hasMotion(lecture, slide)) return [];
-  if (usesPresentationMotion(lecture, slide)) return [...presentationPlan(lecture, slide, duration),...gifSpritePlan(slide,duration),...ecgMotionPlan(slide,duration),...anatomyMotionPlan(slide,duration),...conductionPlan(slide,duration),...wpwMotionPlan(slide,duration),...wpwTypePlan(slide,duration),...wpwOriginPlan(slide,duration),...lglPlan(slide,duration),...avDelayPlan(slide,duration),...ecgVectorPlan(slide,duration),...ecgLeadPlan(slide,duration),...ecgMeasurePlan(slide,duration),...sqlitePlan(slide,duration),...ecgAxisPlan(slide,duration),...transitionPlan(slide,duration),...bundleBlockPlan(slide,duration),...fascicularPlan(slide,duration),...ventricularHypertrophyPlan(slide,duration),...lvhDetailPlan(slide,duration),...lvhCriteriaPlan(slide,duration),...hcmPlan(slide,duration),...trifascicularPlan(slide,duration),...rvhPlan(slide,duration),...bvhPlan(slide,duration),...acsPlan(slide,duration),...st43Plan(slide,duration),...cabrera44Plan(slide,duration),...anterior45Plan(slide,duration),...anterior46Plan(slide,duration),...lateral47Plan(slide,duration),...inferior48Plan(slide,duration),...posterior49Plan(slide,duration),...pericarditis50Plan(slide,duration),...brugada51Plan(slide,duration),...qt52Plan(slide,duration),...action53Plan(slide,duration),...hyper54Plan(slide,duration),...hypo55Plan(slide,duration),...calcium56Plan(slide,duration),...tdp57Plan(slide,duration),...causes58Plan(slide,duration)];
+  if (slide.animation?.type === 'none' || !hasMotion(lecture, slide)) return [];
+  if (usesPresentationMotion(lecture, slide)) return [...presentationPlan(lecture, slide, duration),...llmPredictPlan(slide,duration),...gifSpritePlan(slide,duration),...ecgMotionPlan(slide,duration),...anatomyMotionPlan(slide,duration),...conductionPlan(slide,duration),...wpwMotionPlan(slide,duration),...wpwTypePlan(slide,duration),...wpwOriginPlan(slide,duration),...lglPlan(slide,duration),...avDelayPlan(slide,duration),...ecgVectorPlan(slide,duration),...ecgLeadPlan(slide,duration),...ecgMeasurePlan(slide,duration),...sqlitePlan(slide,duration),...ecgAxisPlan(slide,duration),...transitionPlan(slide,duration),...bundleBlockPlan(slide,duration),...fascicularPlan(slide,duration),...ventricularHypertrophyPlan(slide,duration),...lvhDetailPlan(slide,duration),...lvhCriteriaPlan(slide,duration),...hcmPlan(slide,duration),...trifascicularPlan(slide,duration),...rvhPlan(slide,duration),...bvhPlan(slide,duration),...acsPlan(slide,duration),...st43Plan(slide,duration),...cabrera44Plan(slide,duration),...anterior45Plan(slide,duration),...anterior46Plan(slide,duration),...lateral47Plan(slide,duration),...inferior48Plan(slide,duration),...posterior49Plan(slide,duration),...pericarditis50Plan(slide,duration),...brugada51Plan(slide,duration),...qt52Plan(slide,duration),...action53Plan(slide,duration),...hyper54Plan(slide,duration),...hypo55Plan(slide,duration),...calcium56Plan(slide,duration),...tdp57Plan(slide,duration),...causes58Plan(slide,duration),...sss61Plan(slide,duration),...av62Plan(slide,duration),...af63Plan(slide,duration),...pacemakerMotionPlan(slide,duration),...capnoPlan(slide,duration),...spiroPlan(slide,duration),...ventPlan(slide,duration),...psiliPlan(slide,duration),...pvloopPlan(slide,duration),...p01Plan(slide,duration),...lpvPlan(slide,duration),...cpapPlan(slide,duration)];
   const ai = richMotion(lecture, slide);
   const flow = slide.layout === 'flow' && (ai || optedFlow(slide));
   const path = flow ? flowBlocks(slide) : [];
@@ -140,11 +156,13 @@ export function motionPlan(lecture, slide, duration) {
   }
   if ((ai || optedFlow(slide)) && slide.note && at.has('note')) add('enter', 'note', at.get('note'), at.get('note'), ENTER);
   for (const item of items) { item.short = item.end > limit; item.end = Math.min(item.end, Math.max(item.start, limit)); }
-  return [...items,...gifSpritePlan(slide,duration),...ecgMotionPlan(slide,duration),...anatomyMotionPlan(slide,duration),...conductionPlan(slide,duration),...wpwMotionPlan(slide,duration),...wpwTypePlan(slide,duration),...wpwOriginPlan(slide,duration),...lglPlan(slide,duration),...avDelayPlan(slide,duration),...ecgVectorPlan(slide,duration),...ecgLeadPlan(slide,duration),...ecgMeasurePlan(slide,duration),...ecgAxisPlan(slide,duration),...transitionPlan(slide,duration),...bundleBlockPlan(slide,duration),...fascicularPlan(slide,duration),...ventricularHypertrophyPlan(slide,duration),...lvhDetailPlan(slide,duration),...lvhCriteriaPlan(slide,duration),...hcmPlan(slide,duration),...trifascicularPlan(slide,duration),...rvhPlan(slide,duration),...bvhPlan(slide,duration),...acsPlan(slide,duration),...st43Plan(slide,duration),...cabrera44Plan(slide,duration),...anterior45Plan(slide,duration),...anterior46Plan(slide,duration),...lateral47Plan(slide,duration),...inferior48Plan(slide,duration),...posterior49Plan(slide,duration),...pericarditis50Plan(slide,duration),...brugada51Plan(slide,duration),...qt52Plan(slide,duration),...action53Plan(slide,duration),...hyper54Plan(slide,duration),...hypo55Plan(slide,duration),...calcium56Plan(slide,duration),...tdp57Plan(slide,duration),...causes58Plan(slide,duration)];
+  return [...items,...llmPredictPlan(slide,duration),...gifSpritePlan(slide,duration),...ecgMotionPlan(slide,duration),...anatomyMotionPlan(slide,duration),...conductionPlan(slide,duration),...wpwMotionPlan(slide,duration),...wpwTypePlan(slide,duration),...wpwOriginPlan(slide,duration),...lglPlan(slide,duration),...avDelayPlan(slide,duration),...ecgVectorPlan(slide,duration),...ecgLeadPlan(slide,duration),...ecgMeasurePlan(slide,duration),...ecgAxisPlan(slide,duration),...transitionPlan(slide,duration),...bundleBlockPlan(slide,duration),...fascicularPlan(slide,duration),...ventricularHypertrophyPlan(slide,duration),...lvhDetailPlan(slide,duration),...lvhCriteriaPlan(slide,duration),...hcmPlan(slide,duration),...trifascicularPlan(slide,duration),...rvhPlan(slide,duration),...bvhPlan(slide,duration),...acsPlan(slide,duration),...st43Plan(slide,duration),...cabrera44Plan(slide,duration),...anterior45Plan(slide,duration),...anterior46Plan(slide,duration),...lateral47Plan(slide,duration),...inferior48Plan(slide,duration),...posterior49Plan(slide,duration),...pericarditis50Plan(slide,duration),...brugada51Plan(slide,duration),...qt52Plan(slide,duration),...action53Plan(slide,duration),...hyper54Plan(slide,duration),...hypo55Plan(slide,duration),...calcium56Plan(slide,duration),...tdp57Plan(slide,duration),...causes58Plan(slide,duration),...sss61Plan(slide,duration),...av62Plan(slide,duration),...af63Plan(slide,duration),...pacemakerMotionPlan(slide,duration),...capnoPlan(slide,duration),...spiroPlan(slide,duration),...ventPlan(slide,duration),...psiliPlan(slide,duration),...pvloopPlan(slide,duration),...p01Plan(slide,duration),...lpvPlan(slide,duration),...cpapPlan(slide,duration)];
 }
 
 // 動いている時間帯（重なりはまとめる）。書き出しはこの間だけ1コマずつ撮る。
 export function motionSpans(lecture, slide, duration) {
+  // 波形・PVループ・P-SILI表紙波形はスライド全体で動く。発表の手動送りでは、通常どおり各cueだけを進める。
+  if ((hasVent(slide) || hasPvloop(slide) || hasP01(slide) || hasLpv(slide) || hasCpapWaveform(slide) || hasPsiliCover(slide)) && duration > 0) return [[0, duration]];
   const spans = [];
   for (const { start, end } of motionPlan(lecture, slide, duration).sort((a, b) => a.start - b.start)) {
     if (end <= start) continue;
@@ -165,6 +183,7 @@ export function applyMotion(stage, lecture, slide, time, duration, { frames = fa
   applyHdCircuit(stage.querySelector('#slide-content'),slide,time);
   applyHemodialysis(stage.querySelector('#slide-content'),slide,time);
   applySqlite(stage.querySelector('#slide-content'),slide,time,duration);
+  applyLlmPredict(stage.querySelector('#slide-content'),slide,time,duration);
   applyEcgAxis(stage.querySelector('#slide-content'),slide,time,duration);
   applyEcgTransition(stage.querySelector('#slide-content'),slide,time,duration);
   applyBundleBlock(stage.querySelector('#slide-content'),slide,time,duration);
@@ -193,6 +212,12 @@ export function applyMotion(stage, lecture, slide, time, duration, { frames = fa
   applyCalcium56(stage.querySelector('#slide-content'),slide,time,duration);
   applyTdp57(stage.querySelector('#slide-content'),slide,time,duration);
   applyCauses58(stage.querySelector('#slide-content'),slide,time,duration);
+  applySss61(stage.querySelector('#slide-content'),slide,time,duration);
+  applyAv62(stage.querySelector('#slide-content'),slide,time,duration);
+  applyAf63(stage.querySelector('#slide-content'),slide,time,duration);
+  updateSvtFigure(stage.querySelector('#slide-content'),slide,time);
+  updateLqtsFigure(stage.querySelector('#slide-content'),slide,time);
+  updateKawasakiFigure(stage.querySelector('#slide-content'),slide,time);
   applyGifSprite(stage.querySelector('#slide-content'),slide,time);
   applyEcgMotion(stage.querySelector('#slide-content'),slide,time,duration,slide.animation?.type==='none');
   applyAnatomyMotion(stage.querySelector('#slide-content'),slide,time,duration);
@@ -205,6 +230,15 @@ export function applyMotion(stage, lecture, slide, time, duration, { frames = fa
   applyEcgVector(stage.querySelector('#slide-content'),slide,time,duration);
   applyEcgLeads(stage.querySelector('#slide-content'),slide,time,duration);
   applyEcgMeasure(stage.querySelector('#slide-content'),slide,time,duration);
+  applyPacemakerMotion(stage.querySelector('#slide-content'),slide,time,duration);
+  applyCapno(stage.querySelector('#slide-content'),slide,time,duration);
+  applySpiro(stage.querySelector('#slide-content'),slide,time,duration);
+  applyVent(stage.querySelector('#slide-content'),slide,time,duration);
+  applyPsili(stage.querySelector('#slide-content'),slide,time,duration);
+  applyPvloop(stage.querySelector('#slide-content'),slide,time,duration);
+  applyP01(stage.querySelector('#slide-content'),slide,time,duration);
+  applyLpv(stage.querySelector('#slide-content'),slide,time,duration);
+  applyCpap(stage.querySelector('#slide-content'),slide,time,duration,{frames});
   if (slide.animation?.type === 'none') { for (const el of stage.querySelectorAll('[data-block]')) { el.style.transition = 'none'; el.style.opacity = el.classList.contains('visible') ? '1' : '0'; el.style.transform = 'none'; } return; }
   if (!hasMotion(lecture, slide)) return;
   if (usesPresentationMotion(lecture, slide)) { applyPresentation(stage, lecture, slide, time, duration); return; }

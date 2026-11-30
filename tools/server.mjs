@@ -25,10 +25,12 @@ import { createCategoryDesignStore } from './lib/category-design-store.mjs';
 import { listLectureHistory, readLectureHistory } from './lib/lecture-history.mjs';
 import { readImageUpload, saveImageUpload } from './lib/image-upload.mjs';
 import { readHtmlDeck, htmlDeckPage, HTML_DECK_CSP } from './lib/html-decks.mjs';
+import { createHtmlReportStore, readHtmlReportUpload, HTML_REPORT_CSP } from './lib/html-reports.mjs';
 import { createShareApi } from './lib/share-api.mjs';
 import { homeSnapshot, lectureSourceTime } from './lib/lecture-status.mjs';
 import { updateHomeMarks, readHomeMarks, HOME_MARKS_FILE } from './lib/home-marks.mjs';
 import { ttsUsage } from './lib/tts-usage.mjs';
+import { createStarterLecture, lectureStarterOptions } from './lib/lecture-starters.mjs';
 
 const PUBLIC_FILES = new Map([
   ['/home', ['public/home.html', 'text/html; charset=utf-8']],
@@ -72,6 +74,7 @@ const PUBLIC_FILES = new Map([
   ['/player', ['public/index.html', 'text/html; charset=utf-8']],
   ['/presenter', ['public/presenter.html', 'text/html; charset=utf-8']],
   ['/src/library.js', ['src/library.js', 'text/javascript; charset=utf-8']],
+  ['/src/library-reports.js', ['src/library-reports.js', 'text/javascript; charset=utf-8']],
   ['/src/library.css', ['src/library.css', 'text/css; charset=utf-8']],
   ['/src/lecture-picker.js', ['src/lecture-picker.js', 'text/javascript; charset=utf-8']],
   ['/src/lecture-browser.js', ['src/lecture-browser.js', 'text/javascript; charset=utf-8']],
@@ -86,6 +89,7 @@ const PUBLIC_FILES = new Map([
   ['/src/image-data.js', ['src/image-data.js', 'text/javascript; charset=utf-8']],
   ['/src/editor.css', ['src/editor.css', 'text/css; charset=utf-8']],
   ['/src/editor-elements.js', ['src/editor-elements.js', 'text/javascript; charset=utf-8']],
+  ['/src/formatting.js', ['src/formatting.js', 'text/javascript; charset=utf-8']],
   ['/src/slide-view.js', ['src/slide-view.js', 'text/javascript; charset=utf-8']],
   ['/src/placement.js', ['src/placement.js', 'text/javascript; charset=utf-8']],
   ['/src/shapes.js', ['src/shapes.js', 'text/javascript; charset=utf-8']],
@@ -118,7 +122,7 @@ const openExports = () => {
   const command = { win32: 'explorer.exe', darwin: 'open' }[process.platform] ?? 'xdg-open';
   spawn(command, [join(ROOT, 'exports')], { detached: true, stdio: 'ignore', windowsHide: false }).on('error', () => {}).unref();
 };
-export async function createStudioServer({ port = 4173, checkFfmpeg = false, ttsJobs = createTtsJobs(), renderJobs = createRenderJobs(), openFolder = openExports, libraryStore = createLibraryStore(), thumbnail = captureThumbnail, deckPdf = exportPdf, lectureWatch = createLectureWatch(), designStore = createDesignStore(), pdfStore = createDesignPdfStore(), pdfDesignStore = designStore.pdfDesignStore ?? createPdfDesignStore({ pdfStore }), designImportStore = createDesignImportStore({ directory: join(designStore.directory ?? join(ROOT, 'designs'), 'imports'), designStore, pdfStore, pdfDesignStore }), categoryDesignStore = createCategoryDesignStore({ directory: designStore.directory ?? join(ROOT, 'designs'), designStore }), getHomeSnapshot = homeSnapshot, getTtsUsage = ttsUsage, homeMarksFile = HOME_MARKS_FILE, codeStamp = serverCodeStamp, restartable = process.env.SAKUSURA_SUPERVISED === '1', exit = code => process.exit(code), shareStore } = {}) {
+export async function createStudioServer({ port = 4173, checkFfmpeg = false, ttsJobs = createTtsJobs(), renderJobs = createRenderJobs(), openFolder = openExports, libraryStore = createLibraryStore(), reportStore = createHtmlReportStore(), thumbnail = captureThumbnail, deckPdf = exportPdf, lectureWatch = createLectureWatch(), designStore = createDesignStore(), pdfStore = createDesignPdfStore(), pdfDesignStore = designStore.pdfDesignStore ?? createPdfDesignStore({ pdfStore }), designImportStore = createDesignImportStore({ directory: join(designStore.directory ?? join(ROOT, 'designs'), 'imports'), designStore, pdfStore, pdfDesignStore }), categoryDesignStore = createCategoryDesignStore({ directory: designStore.directory ?? join(ROOT, 'designs'), designStore }), getHomeSnapshot = homeSnapshot, getTtsUsage = ttsUsage, homeMarksFile = HOME_MARKS_FILE, codeStamp = serverCodeStamp, restartable = process.env.SAKUSURA_SUPERVISED === '1', exit = code => process.exit(code), shareStore } = {}) {
   let capturing = false; // サムネイルの撮影はブラウザを起動するので同時に1つだけ。
   let printing = false; // PDFの作成も同じくブラウザを起動するので同時に1つだけ。
   const config = await loadTtsConfig();
@@ -144,6 +148,38 @@ export async function createStudioServer({ port = 4173, checkFfmpeg = false, tts
     try {
       const url = new URL(request.url, 'http://127.0.0.1');
       if (await shareApi.handle(request, response, url)) return;
+      if (url.pathname === '/api/html-reports') {
+        if (request.method === 'GET') json(await reportStore.list());
+        else if (request.method !== 'POST') json({ error: '対応していない操作です。' }, 405);
+        else if (!fromStudio(request, 'application/octet-stream')) json({ error: 'スタジオのライブラリ画面から取り込んでください。' }, 403);
+        else json(await reportStore.add(await readHtmlReportUpload(request), url.searchParams.get('name'), url.searchParams.get('folder')), 201);
+        return;
+      }
+      // レポートのフォルダー分け（作成・名前変更・削除・移動）。GETは一覧とフォルダーをまとめて返す。
+      if (url.pathname === '/api/html-reports/library') {
+        if (request.method === 'GET') { json(await reportStore.snapshot()); return; }
+        if (request.method !== 'POST') { json({ error: '対応していない操作です。' }, 405); return; }
+        if (!fromStudio(request)) { json({ error: 'スタジオのライブラリ画面から操作してください。' }, 403); return; }
+        let body;
+        try { body = await readEditorBody(request); }
+        catch { json({ error: '送信内容を確認してください。' }, 400); return; }
+        try { json(await reportStore.organize(body)); }
+        catch (error) { json({ error: error.status ? error.message : 'フォルダーを保存できません。' }, error.status ?? 500); }
+        return;
+      }
+      if (url.pathname === '/api/html-reports/document') {
+        if (!['GET', 'HEAD'].includes(request.method)) { json({ error: '対応していない操作です。' }, 405); return; }
+        const html = await reportStore.read(url.searchParams.get('id'));
+        response.writeHead(200, {
+          'Content-Type': 'text/html; charset=utf-8',
+          'Content-Length': html.length,
+          'Content-Security-Policy': HTML_REPORT_CSP,
+          'Cross-Origin-Resource-Policy': 'same-origin',
+          'Referrer-Policy': 'no-referrer',
+        });
+        response.end(request.method === 'HEAD' ? undefined : html);
+        return;
+      }
       if (url.pathname === '/html-slides' || url.pathname === '/html-slides/document') {
         if (!['GET', 'HEAD'].includes(request.method)) { json({ error: '対応していない操作です。' }, 405); return; }
         const name = url.searchParams.get('name');
@@ -223,6 +259,22 @@ export async function createStudioServer({ port = 4173, checkFfmpeg = false, tts
         catch (error) { json({ error: error.status ? error.message : 'デザインを保存できません。保存先を確認してください。' }, error.status ?? 500); }
         return;
       }
+      if (url.pathname === '/api/lecture-starters') {
+        if (request.method === 'GET') {
+          try { json(await lectureStarterOptions(designStore)); }
+          catch { json({ error: '見本とデザインを読み込めません。もう一度お試しください。' }, 500); }
+          return;
+        }
+        if (request.method !== 'POST') { json({ error: '対応していない操作です。' }, 405); return; }
+        if (!fromStudio(request)) { json({ error: 'スタジオのHOMEから作成してください。' }, 403); return; }
+        let body;
+        try { body = await readEditorBody(request); }
+        catch (error) { json({ error: '送信内容を確認してください。' }, error.message === 'BODY_TOO_LARGE' ? 413 : 400); return; }
+        try { json(await createStarterLecture(body, { designStore }), 201); }
+        catch (error) { json({ error: error.status ? error.message : '講義を保存できません。保存先を確認してください。' }, error.status ?? 500); }
+        return;
+      }
+
       if (request.method === 'POST' && url.pathname === '/api/library') {
         if (!fromStudio(request)) { json({ error: '講義ライブラリの画面から操作してください。' }, 403); return; }
         let body;
@@ -415,6 +467,13 @@ export async function createStudioServer({ port = 4173, checkFfmpeg = false, tts
       if (image) {
         const data = await readFile(join(lectureRoot(image[1]), 'images', `${image[2]}.${image[3]}`));
         response.writeHead(200, { 'Content-Type': { png: 'image/png', jpg: 'image/jpeg', webp: 'image/webp' }[image[3]], 'Content-Length': data.length });
+        response.end(request.method === 'HEAD' ? undefined : data); return;
+      }
+      const designAsset = url.pathname.match(/^\/design-assets\/([a-z0-9][a-z0-9_-]{0,63})\/([a-zA-Z0-9][a-zA-Z0-9_-]*)\.(png|jpg|webp|svg)$/);
+      if (designAsset) {
+        const data = await readFile(join(ROOT, 'designs', 'assets', designAsset[1], `${designAsset[2]}.${designAsset[3]}`));
+        const mime = { png: 'image/png', jpg: 'image/jpeg', webp: 'image/webp', svg: 'image/svg+xml' }[designAsset[3]];
+        response.writeHead(200, { 'Content-Type': mime, 'Content-Length': data.length, 'Cache-Control': 'no-cache' });
         response.end(request.method === 'HEAD' ? undefined : data); return;
       }
       const audio = url.pathname.match(/^\/audio\/([a-z0-9][a-z0-9_-]{0,63})\/([a-zA-Z0-9][a-zA-Z0-9_-]*)\.wav$/);

@@ -8,7 +8,15 @@ Images 2.6の講義は `figure` の `gifSprite: {target, cols, rows, fps}` を�
 
 見た目を保って共通エディターで編集する取り込みは `lecture.json` の `layout: "document"` を使います。`document: {width:1280,height:720,tree}` に受動的な要素の構造だけを保存し、文字は `blocks[].text`、画像は `blocks[].image` に分けます。tree の `bind` は本文IDまたは `title`、`image` は画像ブロックIDです。元の装飾つき文字は `original` と `children` で保持し、編集した文字は新しい本文を安全なテキストとして表示します。スクリプト・イベント属性・外部URLは使えません。配置の移動量・幅・高さは通常と同じ1920×1080上のpxです。各画像を選択して差し替え・トリミングでき、本文・表のセル文字・原稿・cue・スライドの複製や挿入は通常の講義と同じ保存処理を使います。
 
+エディターで追加した白紙ページは `layout: "document"` に `document.freeform: true` を指定し、1920×1080のキャンバスを使います。`title` は一覧に使う名前で、画面上へ割り当てる必要はありません。`blocks` は空にでき、追加画像は画像ブロック、追加した文字・図形は `shapes` に保存します。
+
+重なり順を設定した場合は `slides[].elementOrder` に、背面から前面の順で要素を保存します。白紙ページは `block:<ID>` と `shape:<ID>`、定型ページは `template`（本文全体）と `shape:<ID>` を使います。
+
+要素ごとの書式は `slides[].formatting` に保存します。キーは `title`、`note`、`image`、`block:<ID>`、`shape:<ID>` で、値は指定した書式だけを含みます。たとえば `"formatting": {"title":{"fontFamily":"mincho","fontSize":54,"color":"#183B56"}}` で見出しの書式を指定できます。
+
 `document.tree` の要素に `reveal: "本文ID"` を指定すると、その要素内の文字・画像を一つのブロックとして短く表示します。同じ要素内のすべての本文・画像のcue時刻をそろえ、`reveal` にはその要素内の本文または画像IDを指定します。入れ子・重複指定は不可。0秒は即時表示、以後は各cueから0.26秒で表示し、停止・巻き戻し・手動送り・書き出しで同じ再生時刻から復元します。個々の文字と画像は引き続き編集できます。
+
+矢印などを表示に合わせて動かす場合は、同じ要素に `revealSeconds`（0.1〜3秒）を指定できます。講義のCSSは `.native-document` に設定される `--document-reveal-<本文ID>` の値（0〜1）を参照できます。
 
 ```json
 {
@@ -45,7 +53,8 @@ Images 2.6の講義は `figure` の `gifSprite: {target, cols, rows, fps}` を�
 | theme | 講義ごとのCSS `{ "css": "..." }`。「LLMにおまかせ」やCSSテンプレートの見た目。`lectures/<slug>/theme.css` を `npm run theme` で検査して取り込む。セレクターは `#stage` から、`@import`・外部 `url()`・スクリプトは不可、60000文字まで。あるときは見た目の規格検査（文字サイズ・色・書体・固定要素の位置）を外す |
 | category | 動画のカテゴリ（シリーズ）のID。`designs/category-presets.json` の一覧から選ぶ（一覧が空なら書かない）。線と図形の配色とサムネイルのカテゴリ名が決まる（docs/DESIGN.md） |
 | motion | 任意。`"rich"`（動き多め）：全スライドに登場の動きが付き、1枚の情報量を増やせる |
-| source | 任意。元資料（`input/<ファイル名>.pdf` / `.docx` / `.pptx`） |
+| subtitles | 任意。`true` で字幕を出す。台本（narration）を文ごとに分け、音声の発話区間（speechStart〜speechEnd）に文字数で割り振って、画面下部に表示する。長い文は中央に近い読点で分ける。再生画面・録画モード・動画の書き出し（MP4）で共通。音声がないスライドは予定秒数に割り振る |
+| source | 任意。元資料（`input/<ファイル名>.pdf` / `.docx` / `.pptx` / `.html` / `.md`） |
 | targetSeconds | 全体の目標時間。本番QAでは±15%以内 |
 | layout | title: サムネイル / agenda: アジェンダ / statement: 要点 / steps: 段階 / compare: 2列比較 / table: 表 / chat: AIとのやりとり / bars: 棒グラフ / code: コード / timeline: 年表 / cycle: 輪の図 / stack: 層の図 / message: 一文 / takehome: Take Home Message（4つ）。並び順の規則は docs/DESIGN.md |
 | plannedSeconds | 音声未生成時と無音リハーサルで使う予定時間 |
@@ -58,7 +67,7 @@ Images 2.6の講義は `figure` の `gifSprite: {target, cols, rows, fps}` を�
 | ttsVoice | 任意。そのスライドだけ別の声（永続カスタムボイスID `voice_…`。一覧は `npm run voices`）で生成する。`config/tts.json` の voice を変えると全講義の音声が作り直し対象になるため、紹介動画など講義単位で声を変えるときは全スライドにこれを書く。ユーザーが声を指定したときだけ使う |
 | imageSeries | 任意（flow / compare）。段階・列ごとの絵に共通する構図・色の指示（Codexへの依頼書に載る） |
 | blocks[].image | 任意（flow / compare / table）。flow は段階の箱の上部、compare は列の見出しの上、table は行の見出しの左（小さなアイコン）に置く絵 `{ "alt", "prompt", "checklist" }`。ファイル名の既定は `<スライドID>-<ブロックID>.png` |
-| blocks[].icon | 任意（agenda / statement / flow / steps / compare / table / bars / timeline / cycle / stack / takehome）。線画アイコンの名前（`src/icons.js` の `ICONS`。例 `database`・`user`・`search`・`key`・`shield`・`code`）。淡い丸の地にカテゴリの色の線で描き、flow は箱の上部、cycle は箱の左端、stack は箱の左、それ以外は label の左に置く。同じブロックに `image` があれば絵を優先する。動き多め では図解のブロックにほぼ必ず付ける |
+| blocks[].icon | 任意（agenda / statement / figure / flow / steps / compare / table / bars / timeline / cycle / stack / takehome）。線画アイコンの名前（`src/icons.js` の `ICONS`。例 `database`・`user`・`search`・`key`・`shield`・`code`）。淡い丸の地にカテゴリの色の線で描き、flow は箱の上部、cycle は箱の左端、stack は箱の左、それ以外は label の左に置く。同じブロックに `image` があれば絵を優先する。動き多め では図解のブロックにほぼ必ず付ける |
 | transition | 任意（compare のみ）。true で中央を丸矢印にし、変化（Before→After）を示す |
 | columns / blocks[].cells | table のみ。columns は見出し行（2〜4列）、各行は label（1列目）・text（2列目）・cells（3列目以降、columns−2個） |
 | note | 任意（statement / flow / figure / steps / compare / table / chat / bars）。本文の下に置くまとめの一文（改行なし）。cue の target は "note" |
@@ -105,14 +114,15 @@ cueの秒数は**WAVファイル先頭からの再生時間**です。発話開�
 |---|---|---|
 | text（文字） | x, y, width（64〜）, text, size（28 / 40） | strong（濃いグレー）/ text（薄いグレー） |
 | rect（四角）・circle（丸） | x, y, width, height（32〜） | primary（紺）/ accent（オレンジ） |
-| arrow（矢印）・line（線） | x, y, width（長さ48〜）, angle（−180〜180） | primary / accent |
+| arrow（矢印） | x, y, width（長さ48〜）, height（16〜、省略時32）, angle（−180〜180） | primary / accent |
+| line（線） | x, y, width（長さ48〜）, angle（−180〜180） | primary / accent |
 
 - 1枚に12個まで。スライドの外（x＋width＞1920 など）や、上の表にない項目は保存できません。id は英数字で、本文・人物の id と重複させません。
 - cue は任意です。`cues` に `{ "at": 秒, "target": "shape-1" }` があればその時刻に表示し、なければ最初から表示します。
 - 音声には影響しません（TTSの生成条件は原稿・声・話し方だけ）。足した文字を読ませる場合は原稿に書き足します。
 - **Claudeが lecture.json を書き直すときも shapes と、その cue は消さずに残します。**
 
-ナレーションは操作画面で確認できますが、録画画面の字幕表示は初期仕様に含みません。字幕が必要な講義では、字幕データと同期表示を追加します。
+ナレーションは操作画面で確認できます。字幕が必要な講義は `"subtitles": true` を付けると、再生画面と書き出す動画の下部に、話している文を表示します（台本の表記のまま。ttsText の読み仮名ではなく narration を使います）。
 
 ## 血液透析の回路図（hdCircuit）
 

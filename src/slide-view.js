@@ -1,6 +1,15 @@
+import { decorateLqtsFigure } from './extension-stubs.js';
+import { decorateKawasakiFigure } from './extension-stubs.js';
+import { decorateSvtFigure } from './extension-stubs.js';
+import { decorateAf63 } from './extension-stubs.js';
+import { decorateDeepDiagram } from './extension-stubs.js';
+import { decorateAv62 } from './extension-stubs.js';
+import { decorateSss61 } from './extension-stubs.js';
 import { emphasisParts, plainText, categoryOf, COLOR_KEYS, applyThemeCss, appearanceOf, isDense } from './core.js';
 import { applyPlacement, fitImage } from './placement.js';
-import { SHAPE_KINDS } from './shapes.js';
+import { canvasLayerOrder, TEMPLATE_LAYER } from './editor-elements.js';
+import { applyContentFormatting, applyElementFormat } from './formatting.js';
+import { LINE_BOX, SHAPE_KINDS } from './shapes.js';
 import { hasMotion, CYCLE } from './motion.js';
 import { iconElement, ICON_LAYOUTS } from './icons.js';
 import { fullCrop, croppedPoint } from './image-data.js';
@@ -49,6 +58,16 @@ import { decorateCauses58 } from './extension-stubs.js';
 import { decorateSqlite } from './extension-stubs.js';
 import { renderDocument } from './document-layout.js';
 import { decorateHemodialysis } from './extension-stubs.js';
+import { decorateLlmPredict } from './extension-stubs.js';
+import { decoratePacemakerMotion } from './extension-stubs.js';
+import { decorateCapno } from './extension-stubs.js';
+import { decorateSpiro } from './extension-stubs.js';
+import { decorateVent } from './extension-stubs.js';
+import { decoratePsili } from './extension-stubs.js';
+import { decoratePvloop } from './extension-stubs.js';
+import { decorateP01 } from './extension-stubs.js';
+import { decorateLpv } from './extension-stubs.js';
+import { decorateCpap } from './extension-stubs.js';
 
 // textContentだけで組み立てる。** で囲んだ語は濃いグレーの太字。
 function rich(tag, className, value) {
@@ -83,8 +102,13 @@ export function renderSlide(stage, lecture, index, images = {}, categoryOverride
   const appearance = appearanceOf(lecture, slide);
   const visualLecture = { ...lecture, category: appearance.category };
   applyThemeCss(stage, appearance.css);
+  if (slide.characters?.left) stage.dataset.charLeft = slide.characters.left;
+  else delete stage.dataset.charLeft;
+  if (slide.characters?.right) stage.dataset.charRight = slide.characters.right;
+  else delete stage.dataset.charRight;
   const content = $('slide-content');
   content.replaceChildren();
+  delete content.dataset.ecgDiagram;
   delete content.dataset.hemodialysis;
   delete content.dataset.wpwMotion;
   if(slide.wpwMotion)content.dataset.wpwMotion=slide.wpwMotion.kind;
@@ -116,11 +140,13 @@ export function renderSlide(stage, lecture, index, images = {}, categoryOverride
   }
   // サムネイルにはカテゴリ名を出し、一覧でシリーズが見分けられるようにする。
   if (slide.layout === 'document') {
+    content.classList.toggle('layout-freeform', slide.document.freeform === true);
     renderDocument(content, slide, images, rich);
     $('eyebrow').textContent = slide.eyebrow || '';
     $('slide-number').textContent = String(index + 1).padStart(2, '0');
     $('lecture-title').textContent = plainText(lecture.slides[0].title);
     $('brand').textContent = lecture.brand || 'SAKUSURA';
+    applyContentFormatting(content, slide);
     applyPlacement(stage, slide);renderShapes(stage, slide);return;
   }
   if (slide.layout === 'title' && category) {
@@ -306,6 +332,7 @@ export function renderSlide(stage, lecture, index, images = {}, categoryOverride
       decorateAvDelay(frame,figure,slide);
       decorateBundlePathway(frame,figure,slide);
       decorateFascicularHeart(frame,figure,slide);
+      decoratePacemakerMotion(frame,figure,slide);
       if(slide.wpwOrigin?.kind==='regions')decorateWpwOrigin(content,frame,figure,slide);
       figure.append(frame);
     } else { const pending = document.createElement('div'); pending.className = 'image-pending'; pending.textContent = `画像生成待ち（Codex）\n${slide.image.alt}`; figure.append(pending); }
@@ -348,21 +375,52 @@ export function renderSlide(stage, lecture, index, images = {}, categoryOverride
   decorateCalcium56(content, slide);
   decorateTdp57(content, slide);
   decorateCauses58(content, slide);
+  decorateSss61(content, slide);
+  decorateAv62(content, slide);
+  decorateAf63(content, slide);
+  decorateDeepDiagram(content, slide);
+  decorateSvtFigure(content, slide);
+  decorateLqtsFigure(content, slide);
+  decorateKawasakiFigure(content, slide);
   decorateSqlite(content, slide);
+  decorateLlmPredict(content, slide);
   decorateHdCircuit(content, slide);
   decorateHemodialysis(content, slide);
   decorateEcgLeads(content, slide);
+  decorateCapno(content, slide);
+  decorateSpiro(content, slide);
+  decorateVent(content, slide);
+  decoratePsili(content, slide);
+  decoratePvloop(content, slide);
+  decorateP01(content, slide);
+  decorateLpv(content, slide);
+  decorateCpap(content, slide, images);
   if(slide.wpwOrigin?.kind==='overview')decorateWpwOrigin(content,null,null,slide);
   if (presentationMotion) decoratePresentation(content, slide);
+  applyContentFormatting(content, slide);
   renderShapes(stage, slide);
 }
 
 // 編集画面で足した図形・文字。スライド全体（1920×1080）に重ねた層に、絶対座標で置く。
 // cue のある図形だけ段階表示（data-block）にし、cue のない図形は最初から表示する。
 export function renderShapes(stage, slide) {
-  let layer = stage.querySelector(':scope > .shape-layer');
-  if (!layer) { layer = document.createElement('div'); layer.className = 'shape-layer'; stage.append(layer); }
+  const content = stage.querySelector('#slide-content');
+  const freeform = slide.document?.freeform === true;
+  const host = freeform ? content : stage;
+  const order = canvasLayerOrder(slide);
+  const ranks = new Map(order.map((key, index) => [key, index + 1]));
+  const behind = freeform ? 0 : order.indexOf(TEMPLATE_LAYER);
+  let layer = stage.querySelector('.shape-layer:not(.shape-layer-back)');
+  if (!layer) { layer = document.createElement('div'); layer.className = 'shape-layer'; }
+  if (layer.parentElement !== host) host.append(layer);
   layer.replaceChildren();
+  let back = stage.querySelector(':scope > .shape-layer-back');
+  if (behind > 0) {
+    if (!back) { back = document.createElement('div'); back.className = 'shape-layer shape-layer-back'; content.before(back); }
+    back.replaceChildren();
+  } else {
+    back?.remove(); back = null;
+  }
   const cued = new Set((slide.cues ?? []).map(cue => cue.target));
   for (const shape of slide.shapes ?? []) {
     if (!SHAPE_KINDS[shape.kind]) continue;
@@ -372,8 +430,22 @@ export function renderShapes(stage, slide) {
     if (cued.has(shape.id)) { element.classList.add('reveal'); element.dataset.block = shape.id; }
     Object.assign(element.style, { left: `${shape.x}px`, top: `${shape.y}px`, width: `${shape.width}px` });
     if (shape.height !== undefined) element.style.height = `${shape.height}px`;
+    if (shape.kind === 'arrow') {
+      element.style.setProperty('--arrow-scale', (shape.height ?? LINE_BOX) / LINE_BOX);
+      element.style.setProperty('--arrow-head-limit', `${shape.width * .75}px`);
+    }
     if (shape.angle) element.style.rotate = `${shape.angle}deg`;
-    layer.append(element);
+    applyElementFormat(element, slide.formatting?.[element.dataset.element]);
+    const rank = ranks.get(element.dataset.element);
+    element.style.zIndex = rank;
+    const group = back && rank <= behind ? back : layer;
+    group.append(element);
+  }
+  if (freeform) {
+    for (const element of content.querySelectorAll('[data-element]')) {
+      const rank = ranks.get(element.dataset.element);
+      if (rank !== undefined) element.style.zIndex = rank;
+    }
   }
 }
 

@@ -21,6 +21,18 @@ const CLONE_SLIDE = `(page => {
   }
   shell.removeAttribute('tabindex'); shell.style.cssText = '';
   shell.querySelector('#stage').style.transform = 'none';
+
+  // PDFは全要点が出そろった配布資料として印刷するため、focus アニメーション等による薄暗い状態（opacity < 1）を解除してすべて鮮明にする。
+  for (const el of shell.querySelectorAll('#slide-content [data-block], #slide-content .reveal')) {
+    el.classList.add('visible');
+    el.style.opacity = '1';
+    el.style.transform = 'none';
+    el.style.filter = 'none';
+    for (const child of el.children) {
+      if (child.style && child.style.opacity && child.style.opacity !== '1') child.style.opacity = '1';
+    }
+  }
+
   const page$ = document.createElement('div'); page$.className = 'pdf-page'; page$.append(shell);
   (window.__pdfPages ??= []).push(page$);
   return true;
@@ -37,7 +49,9 @@ const BUILD_PRINT = `(() => {
     '.pdf-page:last-child{break-after:auto;page-break-after:auto}' +
     '.pdf-page #stage-shell{position:relative!important;width:1920px!important;height:1080px!important;border-radius:0!important;box-shadow:none!important;outline:none!important}' +
     '.pdf-page #stage{transform:none!important}.pdf-page .film-progress{display:none!important}' +
-    '*,*::before,*::after{transition:none!important;animation-play-state:paused!important}';
+    '*,*::before,*::after{transition:none!important;animation-play-state:paused!important}' +
+    '.pdf-page #slide-content [data-block],.pdf-page #slide-content .reveal,.pdf-page #slide-content [data-block] > *,.pdf-page #slide-content .reveal > *{opacity:1!important;transform:none!important;filter:none!important;visibility:visible!important}' +
+    '.pdf-page .motion-placeholder{display:none!important}';
   document.head.append(style);
   document.body.replaceChildren(...window.__pdfPages);
   return document.fonts.ready.then(() => [...document.images].every(img => img.complete));

@@ -1,12 +1,14 @@
-// Editable structure imported from an HTML slide. Only these passive elements
+// Editable structure for imported and free-layout slides. Only these passive elements
 // are created; scripts, HTML strings, external URLs and event handlers are absent.
 const TAGS = new Set(['section','div','header','footer','h1','h2','h3','h4','p','ul','ol','li','span','b','strong','small','br','table','thead','tbody','tr','th','td','figure','figcaption','img','hr','native-text']);
-const KEYS = new Set(['tag','class','style','children','bind','original','image','colspan','rowspan','page','reveal']);
+const KEYS = new Set(['tag','class','style','children','bind','original','image','colspan','rowspan','page','reveal','revealSeconds']);
 export function validateDocument(slide) {
   if (slide.document === undefined) return slide.layout === 'document' ? ['document の構造が必要です'] : [];
   if (slide.layout !== 'document') return ['document は自由レイアウトだけで使えます'];
   const doc=slide.document, errors=[], bindings=new Set(), ids=new Set((slide.blocks??[]).map(b=>b.id));let count=0;
-  if (!doc || typeof doc!=='object' || Object.keys(doc).some(k=>!['width','height','tree'].includes(k)) || !Number.isFinite(doc.width) || doc.width<320 || doc.width>3840 || !Number.isFinite(doc.height) || Math.abs(doc.width/doc.height-16/9)>.001) return ['document の大きさは16:9です'];
+  if (!doc || typeof doc!=='object' || Object.keys(doc).some(k=>!['width','height','tree','freeform'].includes(k)) || !Number.isFinite(doc.width) || doc.width<320 || doc.width>3840 || !Number.isFinite(doc.height) || Math.abs(doc.width/doc.height-16/9)>.001) return ['document の大きさは16:9です'];
+  if (doc.freeform !== undefined && doc.freeform !== true) errors.push('document.freeform は true です');
+  if (doc.freeform === true && (doc.width !== 1920 || doc.height !== 1080)) errors.push('自由配置のキャンバスは1920×1080です');
   function walk(node,depth=0) {
     if (++count>3000 || depth>30) {errors.push('document の要素数・階層が上限を超えています');return;}
     if (typeof node==='string') {if(node.length>20000)errors.push('document の文字列が長すぎます');return;}
@@ -15,6 +17,7 @@ export function validateDocument(slide) {
     if (node.style!==undefined && (typeof node.style!=='string' || node.style.length>4000 || /[{}<>@]|url\s*\(|expression\s*\(|javascript:|behavior\s*:/i.test(node.style)))errors.push('document のスタイルが不正です');
     for(const k of ['colspan','rowspan'])if(node[k]!==undefined&&(!Number.isInteger(node[k])||node[k]<1||node[k]>20))errors.push('document の表の結合数が不正です');
     if(node.page!==undefined&&(!Number.isInteger(node.page)||node.page<1||node.page>2000))errors.push('document のページ番号が不正です');
+    if(node.revealSeconds!==undefined&&(!node.reveal||!Number.isFinite(node.revealSeconds)||node.revealSeconds<.1||node.revealSeconds>3))errors.push('document.revealSeconds は reveal と組み合わせて0.1〜3秒を指定します');
     if(node.bind!==undefined) {
       if(typeof node.bind!=='string'||node.bind!=='title'&&!ids.has(node.bind)||bindings.has(node.bind))errors.push('document の文字の対応先が不正です');
       bindings.add(node.bind);
@@ -42,15 +45,15 @@ export function validateDocument(slide) {
     (node.children??[]).forEach(child=>groups(child,nested||node.reveal!==undefined));
   }
   groups(doc.tree);
-  for(const id of ['title',...ids])if(!bindings.has(id))errors.push(`document: ${id} の表示先がありません`);
+  for(const id of (doc.freeform === true ? ids : ['title',...ids]))if(!bindings.has(id))errors.push(`document: ${id} の表示先がありません`);
   return [...new Set(errors)];
 }
 
 export function renderDocument(content,slide,images,rich) {
   const byId=new Map(slide.blocks.map(b=>[b.id,b]));
-  const wrapper=document.createElement('div');wrapper.className='native-document';
+  const wrapper=document.createElement('div');wrapper.className=slide.document.freeform === true ? 'freeform-canvas' : 'native-document';
   wrapper.style.width=slide.document.width+'px';wrapper.style.height=slide.document.height+'px';
-  wrapper.style.transform=`scale(${1920/slide.document.width})`;
+  if (!slide.document.freeform) wrapper.style.transform=`scale(${1920/slide.document.width})`;
   function create(node) {
     if(typeof node==='string')return document.createTextNode(node);
     const picture=node.image?byId.get(node.image):null;
@@ -97,7 +100,7 @@ export const DOCUMENT_GROUP_SECONDS=.26;
 export function documentGroups(slide){
   if(slide.layout!=='document'||!slide.document?.tree)return [];
   const at=new Map((slide.cues??[]).map(c=>[c.target,c.at])), result=[];
-  function visit(node){if(typeof node==='string'||!node)return;if(node.reveal)result.push({target:node.reveal,at:at.get(node.reveal)??0});(node.children??[]).forEach(visit);}
+  function visit(node){if(typeof node==='string'||!node)return;if(node.reveal)result.push({target:node.reveal,at:at.get(node.reveal)??0,seconds:node.revealSeconds});(node.children??[]).forEach(visit);}
   visit(slide.document.tree);return result;
 }
 export const hasDocumentGroups=slide=>documentGroups(slide).length>0;
@@ -112,18 +115,26 @@ export function documentCueTargets(slide,target){
 }
 export function documentGroupPlan(slide,duration){
   if(slide.animation?.type==='none')return [];
-  return documentGroups(slide).filter(g=>g.at>0).map(g=>({kind:'document-group',target:g.target,cue:g.at,start:g.at,end:Math.min(duration,g.at+DOCUMENT_GROUP_SECONDS),short:g.at+DOCUMENT_GROUP_SECONDS>duration}));
+  return documentGroups(slide).filter(g=>g.at>0).map(g=>{
+    const end=g.at+(g.seconds??DOCUMENT_GROUP_SECONDS);
+    return {kind:'document-group',target:g.target,cue:g.at,start:g.at,end:Math.min(duration,end),short:end>duration};
+  });
+}
+export function documentRevealProgress(time, at, seconds) {
+  return time<at ? 0 : at===0 || time>=at+seconds ? 1 : (time-at)/seconds;
 }
 export function documentGroupState(slide,time){
   return documentGroups(slide).map(g=>{
-    const p=time<g.at?0:g.at===0||slide.animation?.type==='none'?1:Math.max(0,Math.min(1,(time-g.at)/DOCUMENT_GROUP_SECONDS));
+    const p=documentRevealProgress(time,g.at,slide.animation?.type==='none'?0:g.seconds??DOCUMENT_GROUP_SECONDS);
     const eased=1-(1-p)**3;
-    return {...g,opacity:eased,offset:8*(1-eased)};
+    return {...g,progress:p,opacity:eased,offset:8*(1-eased)};
   });
 }
 export function applyDocumentGroups(content,slide,time){
   if(!content)return;
   const state=new Map(documentGroupState(slide,time).map(g=>[g.target,g]));
+  const wrapper=content.querySelector('.native-document, .freeform-canvas');
+  for(const value of state.values())if(value.seconds!==undefined)wrapper?.style.setProperty(`--document-reveal-${value.target}`,String(value.progress));
   for(const el of content.querySelectorAll('[data-block]')){el.style.transition='none';el.style.opacity=el.classList.contains('visible')?'1':'0';el.style.transform='none';}
   for(const el of content.querySelectorAll('[data-document-reveal]')){
     const value=state.get(el.dataset.documentReveal);if(!value)continue;

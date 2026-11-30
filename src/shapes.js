@@ -1,18 +1,18 @@
 // 編集画面で足す図形・文字（slides[].shapes）。位置と大きさは1920×1080キャンバス上の絶対座標（px）。
-// 色と文字サイズは共通デザインの中からだけ選ぶ：文字はグレー2階調・28px／40px、線と図形は紺（primary）とオレンジ（accent）。
+// 共通デザインの初期書式。個別の書式調整は slide.formatting に保存する。
 // cue は任意。cue のない図形はスライドの最初から表示し、最終チェックで「表示タイミング未設定」として知らせる。
+// 高さを持たない既存の矢印は従来の32pxの枠で表示する。
+export const LINE_BOX = 32;
 export const SHAPE_KINDS = {
   text: { name: '文字', colors: ['strong', 'text'], width: [64, 1920] },
   rect: { name: '四角', colors: ['primary', 'accent'], width: [32, 1920], height: [32, 1080] },
   circle: { name: '丸', colors: ['primary', 'accent'], width: [32, 1920], height: [32, 1080] },
-  arrow: { name: '矢印', colors: ['accent', 'primary'], width: [48, 1920], angle: true },
+  arrow: { name: '矢印', colors: ['accent', 'primary'], width: [48, 1920], height: [16, 1080], defaultHeight: LINE_BOX, angle: true },
   line: { name: '線', colors: ['primary', 'accent'], width: [48, 1920], angle: true },
 };
 export const SHAPE_COLORS = { strong: '濃いグレー', text: '薄いグレー', primary: '紺', accent: 'オレンジ' };
 export const SHAPE_SIZES = [28, 40];
 export const SHAPES_MAX = 12;
-// 線と矢印は太さ4pxの線を、つかみやすい高さ32pxの枠の縦中央に描く。
-export const LINE_BOX = 32;
 // 新しく足すときの既定値（本文領域の中央付近）。
 export function newShape(kind, id) {
   const base = { id, kind, color: SHAPE_KINDS[kind].colors[0] };
@@ -39,7 +39,7 @@ export function validateShapes(slide) {
     for (const key of Object.keys(shape)) if (!allowed.has(key)) errors.push(`${label}: ${shape.kind} に ${key} は使えません`);
     const number = (key, [min, max]) => { if (!Number.isFinite(shape[key]) || shape[key] < min || shape[key] > max) errors.push(`${label}: ${key} は${min}〜${max}の数値`); };
     number('x', [0, 1920]); number('y', [0, 1080]); number('width', kind.width);
-    if (kind.height) number('height', kind.height);
+    if (kind.height && (shape.height !== undefined || kind.defaultHeight === undefined)) number('height', kind.height);
     if (kind.angle && shape.angle !== undefined) number('angle', [-180, 180]);
     if (Number.isFinite(shape.x) && Number.isFinite(shape.width) && shape.x + shape.width > 1920) errors.push(`${label}: 右端がスライドの外に出ています`);
     if (kind.height && Number.isFinite(shape.y) && Number.isFinite(shape.height) && shape.y + shape.height > 1080) errors.push(`${label}: 下端がスライドの外に出ています`);

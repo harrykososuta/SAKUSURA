@@ -3,10 +3,10 @@ import { ANIMATION_TYPES, supportsAnimation } from './animation.js';
 export function initEditorAnimation({ current, change, preview }) {
   const $ = id => document.getElementById(id), section = document.createElement('details'); section.className = 'animation-settings';
   section.innerHTML = `<summary>動き・ビルドアップ</summary><label class="field">このページの動き<select id="animation-type"></select></label><p class="format-note">表示タイミングに合わせて組み立てます。APIキーなしでも使えます。</p><label class="animation-check"><input id="animation-stagger" type="checkbox"> 同時の項目を0.09秒ずらす</label><label id="animation-limit-field" class="field" hidden>上限値（実際の数値）<input id="animation-limit" type="number" min="0.0001" step="any" placeholder="上限を入力してください"></label><fieldset id="animation-blocked" hidden><legend>上限超過後に薄くする項目</legend><div id="animation-blocked-items"></div></fieldset><button id="animation-preview" type="button">無音で動きを確認</button>`;
-  document.querySelector('.slide-properties').append(section);
-  const blockSection = document.createElement('section'); blockSection.className = 'property-section'; blockSection.id = 'animation-block-options'; blockSection.hidden = true;
+  $('slide-settings-body').append(section);
+  const blockSection = document.createElement('section'); blockSection.id = 'animation-block-options'; blockSection.hidden = true;
   blockSection.innerHTML = `<h2>この項目の演出</h2><label class="field">表示後の判定<select id="animation-verdict"><option value="">なし</option><option value="pass">✓ 成立</option><option value="fail">× 不成立</option></select></label><div id="animation-link-options" hidden><label class="field">この項目へ向かう矢印<select id="animation-link-style"><option value="solid">実線</option><option value="dashed">点線</option></select></label><label class="field">矢印の判定<select id="animation-link-result"><option value="">なし</option><option value="pass">✓ 通過</option><option value="fail">× 遮断</option></select></label></div>`;
-  $('element-properties').append(blockSection);
+  $('cue-settings-body').append(blockSection);
   const get = () => current().slide;
   function ensure() {
     const s = get();

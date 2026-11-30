@@ -1,6 +1,6 @@
 // 編集・再生画面のスライド選択。ヘッダーのボタンから、ライブラリと同じカテゴリ・フォルダーの構成をエクスプローラーのように開いて選ぶ。
 // 選んだスライドは、隠してある従来の選択欄（#lecture-select）に入れて change を送る。未保存の確認や読み込みは editor.js / player.js の従来の処理に任せる。
-// フォルダーの開閉はライブラリと同じ保存先（sakusura-library-expanded）を使う。
+// 講義選択のフォルダーの開閉をブラウザに保存する。
 const $ = id => document.getElementById(id);
 const make = (tag, className, text) => { const el = document.createElement(tag); if (className) el.className = className; if (text !== undefined) el.textContent = text; return el; };
 const EXPANDED = 'sakusura-library-expanded';

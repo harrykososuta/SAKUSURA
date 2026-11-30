@@ -52,9 +52,12 @@ export function renderPlan(lecture, audio, { tail = 2 } = {}) {
     for (const state of states) state.frame = frame(start + state.time) - first;
     const entry = { id: slide.id, index, start, span, audioSeconds: frames / FPS, frames, states };
     // 動きのあるスライド：撮影するコマ（スライド内の番号と時刻）。フェードと動きの間は毎コマ、それ以外は表示が変わるときだけ。
-    if (hasMotion(lecture, slide) || slide.animation?.type === 'none') {
+    const moving = hasMotion(lecture, slide);
+    const instantCues = slide.animation?.type === 'none';
+    if (moving || instantCues) {
       const local = new Set(states.map(state => state.frame));
-      const windows = slide.animation?.type === 'none' ? [] : [...slide.cues.filter(cue => cue.at < duration).map(cue => [cue.at, cue.at + FADE]), ...motionSpans(lecture, slide, duration)];
+      const windows = instantCues ? [] : slide.cues.filter(cue => cue.at < duration).map(cue => [cue.at, cue.at + FADE]);
+      if (moving) windows.push(...motionSpans(lecture, slide, duration));
       for (const [from, to] of windows) for (let f = frame(start + from) - first; f <= frame(start + to) - first; f++) local.add(f);
       entry.shots = [...local].filter(f => f >= 0 && f < frames).sort((a, b) => a - b).map(f => ({ frame: f, time: Math.max(0, Math.min(duration, (first + f) / FPS - start)) }));
     }

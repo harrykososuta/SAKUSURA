@@ -49,6 +49,10 @@ main { max-width: 1440px; margin: 26px auto; padding: 0 32px; }
 #lecture-title { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; letter-spacing: .04em; }
 #slide-number { color: var(--text-strong); font-weight: 700; font-size: 24px; font-variant-numeric: tabular-nums; letter-spacing: .06em; }
 #slide-content { position: absolute; top: 140px; left: var(--left); right: var(--right); bottom: 150px; display: flex; flex-direction: column; }
+#stage #slide-content.layout-freeform { inset: 0; display: block; padding: 0; margin: 0; pointer-events: none; isolation: isolate; }
+.layout-freeform > .shape-layer { z-index: auto; }
+.freeform-canvas { position: absolute; inset: 0 auto auto 0; transform-origin: top left; }
+.freeform-canvas [data-element] { pointer-events: auto; }
 #stage strong { color: var(--text-strong); font-weight: 700; }
 /* 見出し帯：上下2本の紺の線で挟み、左に通し番号 */
 #stage h1 { display: flex; align-items: baseline; gap: 28px; font-size: var(--heading); line-height: 1.5; letter-spacing: .02em; margin: 0 0 56px; padding: 24px 32px; border-top: 2px solid var(--primary); border-bottom: 2px solid var(--primary); font-weight: 700; color: var(--text-strong); }
@@ -109,6 +113,19 @@ main { max-width: 1440px; margin: 26px auto; padding: 0 32px; }
 .layout-statement .reveal.has-label .block-body { display: grid; grid-template-columns: 300px 1fr; column-gap: 56px; align-items: baseline; }
 .layout-statement .reveal.has-label .block-detail { grid-column: 2; }
 .layout-statement .block-label { font-size: var(--body); }
+.layout-statement .flow-image {
+  width: 144px;
+  height: 144px;
+}
+.layout-statement .flow-image img {
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+}
+.layout-statement .reveal.has-label .block-body:has(> .flow-image) {
+  grid-template-columns: 144px minmax(210px, .36fr) minmax(0, 1fr);
+  align-items: center;
+}
 
 /* 本編：フロー図（図解の標準）。紺の枠の箱をオレンジの矢印でつなぎ、補足は箱の下に置く。
    箱は図解の要素なのでカードの扱いにしない。箱の中は短いキーワードと一言だけにする。 */
@@ -119,8 +136,8 @@ main { max-width: 1440px; margin: 26px auto; padding: 0 32px; }
 .layout-flow .block-body { position: relative; flex: none; min-height: 220px; display: flex; flex-direction: column; justify-content: center; gap: 10px; padding: 36px 30px; border: 2px solid var(--primary); background: #fffdf9; text-align: center; }
 .layout-flow .block-label { font-size: var(--body); }
 /* 段階の絵（手技の手順など）。箱の上部に置き、4枚は同じ構図で並べる */
-.layout-flow .flow-image { height: 205px; margin: -22px -22px 6px; display: grid; place-items: center; }
-.layout-flow .flow-image img { width: 100%; height: 100%; object-fit: contain; }
+.layout-flow .flow-image { height: 205px; margin: -22px -22px 6px; display: flex; justify-content: center; align-items: center; overflow: hidden; }
+.layout-flow .flow-image img { width: 100%; height: 100%; min-height: 0; object-fit: contain; }
 .layout-flow .flow-image .image-pending { font-size: 20px; border-width: 2px; padding: 8px; }
 .layout-flow .block-text { line-height: 1.6; }
 .layout-flow .block-detail { margin-top: 18px; padding: 0 6px; text-align: center; }
@@ -436,16 +453,22 @@ main { max-width: 1440px; margin: 26px auto; padding: 0 32px; }
 /* 編集画面で足した図形・文字（slides[].shapes）。スライド全体に重ねた層に絶対座標で置く。
    色は共通デザインの中だけ：線と図形は紺（--primary）・オレンジ（--accent）、文字はグレー2階調。文字は28px／40pxだけ。 */
 .shape-layer { position: absolute; inset: 0; z-index: 2; pointer-events: none; }
+.shape-layer.shape-layer-back { z-index: 0; }
 .shape { position: absolute; pointer-events: auto; }
 .shape-color-primary { --shape: var(--primary); }
 .shape-color-accent { --shape: var(--accent); }
-.shape-rect { border: 4px solid var(--shape); }
-.shape-circle { border: 4px solid var(--shape); border-radius: 50%; }
-/* 線・矢印：高さ32pxの枠の縦中央に太さ4pxの線。矢印の先はフロー図の矢印と同じ形 */
+.shape-rect, .shape-circle { border: var(--shape-width, 4px) var(--shape-style, solid) var(--shape); }
+.shape-circle { border-radius: 50%; }
+/* 線・矢印の既定の枠は32px。矢印を縦に伸縮すると軸と矢じりも拡縮する。 */
 .shape-line, .shape-arrow { height: 32px; }
-.shape-line::before, .shape-arrow::before { content: ''; position: absolute; left: 0; right: 0; top: 14px; height: 4px; background: var(--shape); }
-.shape-arrow::before { right: 20px; }
-.shape-arrow::after { content: ''; position: absolute; right: 0; top: 4px; border: 12px solid transparent; border-left: 22px solid var(--shape); border-right: 0; }
+.shape-line::before, .shape-arrow::before { content: ''; position: absolute; left: 0; right: 0; top: calc(50% - var(--shaft-width, var(--shape-width, 4px)) / 2); border-top: var(--shaft-width, var(--shape-width, 4px)) var(--shape-style, solid) var(--shape); }
+.shape-arrow {
+  --shaft-width: calc(var(--shape-width, 4px) * var(--arrow-scale, 1));
+  --arrow-half: calc(max(12px, calc(var(--shape-width, 4px) / 2 + 3px)) * var(--arrow-scale, 1));
+  --arrow-head-length: min(calc(var(--arrow-half) * 11 / 6), var(--arrow-head-limit));
+}
+.shape-arrow::before { right: calc(var(--arrow-head-length) * 10 / 11); }
+.shape-arrow::after { content: ''; position: absolute; right: 0; top: 50%; translate: 0 -50%; border: var(--arrow-half) solid transparent; border-left: var(--arrow-head-length) solid var(--shape); border-right: 0; }
 .shape-text { font-size: var(--body); line-height: 1.6; white-space: pre-line; overflow-wrap: anywhere; font-weight: 500; }
 .shape-text.size-40 { font-size: var(--heading); line-height: 1.5; font-weight: 700; font-feature-settings: 'palt'; }
 .shape-text.shape-color-strong { color: var(--text-strong); font-weight: 700; }
@@ -453,6 +476,9 @@ main { max-width: 1440px; margin: 26px auto; padding: 0 32px; }
 
 .film-progress { position: absolute; bottom: 0; left: 69px; right: 0; height: 6px; background: #ebe6de; }
 #film-fill { height: 100%; width: 0; background: var(--primary); }
+/* 字幕（lecture.subtitles）。講義のCSSに左右されないよう、色と大きさはここで固定する */
+#stage #subtitle { position: absolute; left: 50%; bottom: 46px; transform: translateX(-50%); z-index: 6; box-sizing: border-box; width: max-content; max-width: 1680px; padding: 12px 32px; border-radius: 10px; background: rgba(17, 22, 38, .82); color: #fff; font-size: 44px; font-weight: 600; line-height: 1.45; letter-spacing: .02em; text-align: center; pointer-events: none; }
+#stage #subtitle[hidden] { display: none; }
 .error { color: #a82732; font-weight: 700; }
 body.recording { background: #000; overflow: hidden; }
 body.recording [data-ui] { display: none; }
