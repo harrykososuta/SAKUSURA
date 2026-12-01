@@ -1,8 +1,9 @@
 // インストール済みChrome/EdgeをCDPで操作。外部npm依存なし。
-import { readdir, writeFile, rm } from 'node:fs/promises';
+import { readdir, readFile, writeFile, rm } from 'node:fs/promises';
 import { join } from 'node:path';
 import { createStudioServer } from './server.mjs';
-import { ensureLectureReports, reportRoot, argumentValue, writeJson } from './lib/project.mjs';
+import { ensureLectureReports, reportRoot, argumentValue, writeJson, lectureRoot } from './lib/project.mjs';
+import { revisionOf } from './lib/editor-store.mjs';
 import { launchBrowser, until, sleep } from './lib/browser.mjs';
 import { CATEGORIES } from '../src/core.js';
 
@@ -22,7 +23,14 @@ try {
   const base = `http://127.0.0.1:${server.address().port}`;
   await cdp.send('Page.navigate', { url: `${base}/?lecture=${encodeURIComponent(name)}` }, sessionId);
   await until(() => cdp.evaluate('!!window.slideStudio?.player'), 'プレイヤーを読み込めません');
-  checks.push('講義の読み込み');
+  // 同一性チェック：プレイヤーが別の講義・古い版を読み込んだまま PASS しないよう、ディスク上の lecture.json と照合する。
+  const raw = await readFile(join(lectureRoot(name), 'lecture.json'));
+  const disk = JSON.parse(raw.toString('utf8').replace(/^﻿/, ''));
+  const expected = { name, title: disk.title, slides: disk.slides.length, revision: revisionOf(raw) };
+  const loaded = JSON.parse(await cdp.evaluate(`JSON.stringify({ name: new URLSearchParams(location.search).get('lecture'), title: slideStudio.payload?.lecture?.title, slides: slideStudio.player.lecture.slides.length, revision: slideStudio.payload?.revision })`));
+  const mismatch = Object.keys(expected).filter(key => loaded[key] !== expected[key]);
+  if (mismatch.length) throw new Error(`読み込まれた講義が対象と一致しません（${mismatch.map(key => `${key}: 期待 ${JSON.stringify(expected[key])} / 実際 ${JSON.stringify(loaded[key])}`).join('、')}）`);
+  checks.push(`講義の読み込み・同一性（${expected.slides}枚・版 ${expected.revision.slice(0, 12)}）`);
   // 通常再生は固定の中央幅にせず、ウィンドウ全体を作業領域にする。
   for (const [width,height] of [[1918,811],[1440,900],[1147,802],[1366,600],[2560,1080]]) {
     await cdp.send('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor:1, mobile:false }, sessionId);

@@ -387,7 +387,7 @@ function renderSelection(visible = category === 'trash' ? filteredTrash() : page
   updateSelectAll('select-all', visible.length, checked);
   updateSelectAll('select-all-folders', folders.length, folders.filter(item => selectedFolders.has(item.id)).length);
   $('selection-actions').hidden=!count;$('selection-count').textContent=`${count}件を選択中`;
-  $('move-selected').hidden=trash;$('delete-selected').hidden=trash;$('restore-selected').hidden=!trash;
+  $('move-selected').hidden=trash;$('delete-selected').hidden=trash;$('restore-selected').hidden=!trash;$('purge-selected').hidden=!trash;$('empty-trash').hidden=!trash||!(data.trash??[]).length;
   const categories=new Set([...data.lectures.filter(item=>selected.has(item.name)).map(item=>item.category),...data.folders.filter(item=>selectedFolders.has(item.id)).map(item=>item.category)]);
   $('move-selected').disabled=busy||selectedFolders.size>0&&categories.size>1;
 }
@@ -412,7 +412,7 @@ function render() {
   playLink.title = opened ? `開いていたスライド（${opened.title}）を再生` : '再生画面を開く';
   renderTabs(); renderTree(); renderBreadcrumbs(); renderSearchScope(); renderLectures();
 }
-function setBusy(value) { busy = value; for (const id of ['folder-submit','move-submit','delete-submit','new-folder','rename-folder','delete-folder','move-selected','delete-selected','restore-selected','refresh']) $(id).disabled = value; }
+function setBusy(value) { busy = value; for (const id of ['folder-submit','move-submit','delete-submit','new-folder','rename-folder','delete-folder','move-selected','delete-selected','restore-selected','purge-selected','purge-submit','empty-trash','refresh']) $(id).disabled = value; }
 async function change(body) {
   setBusy(true); showError();
   try {
@@ -495,13 +495,30 @@ function renderTrash(){
     const title=make('td','lecture-title-cell');title.append(make('span','lecture-title-link',batchTitle(batch)),make('div','lecture-description',[...batch.folders.map(item=>item.name),...batch.lectures.map(item=>item.title)].join('、')));
     const categories=[...new Set([...batch.folders,...batch.lectures].map(item=>categoryInfo(item.category)?.name??'カテゴリ未設定'))];
     const place=make('td','location-cell',categories.join('・')),contents=make('td','pages-column',`スライド ${batch.lectureCount}件 / フォルダー ${batch.folderCount}個`),date=make('td','date-column',new Date(batch.deletedAt).toLocaleDateString('ja-JP'));
-    const actions=make('td'),restore=make('button','restore-button','復元する');restore.addEventListener('click',()=>restoreItems([batch.id]));actions.append(restore);
+    const actions=make('td'),restore=make('button','restore-button','復元する');restore.addEventListener('click',()=>restoreItems([batch.id]));
+    const purge=make('button','danger-text','完全に削除');purge.setAttribute('aria-label',`${batchTitle(batch)}を完全に削除`);purge.addEventListener('click',()=>openPurge([batch.id]));actions.append(restore,purge);
     tr.append(checkCell,title,place,contents,date,actions);$('lecture-list').append(tr);
   }
   const searching = !!$('search').value.trim();
   $('empty-title').textContent = searching ? 'ごみ箱に該当する項目がありません' : 'ごみ箱は空です';
   $('empty-description').textContent = searching ? '検索語を変更してください。' : '削除したスライド・フォルダーはここから復元できます。';
   $('result-count').textContent=`${list.length}件`;$('empty-state').hidden=!!list.length;renderSelection(list, []);
+  $('empty-trash').hidden=!(data.trash??[]).length;
+}
+// ごみ箱から完全に削除（元に戻せない）。確認の画面で対象を示してから実行する。
+let purging=[];
+function openPurge(ids){
+  if(busy||!ids.length)return;purging=ids;
+  const batches=(data.trash??[]).filter(batch=>ids.includes(batch.id));
+  const lectures=batches.reduce((sum,batch)=>sum+batch.lectureCount,0),folders=batches.reduce((sum,batch)=>sum+batch.folderCount,0);
+  $('purge-summary').textContent=`スライド ${lectures}件・フォルダー ${folders}個を完全に削除します。`;
+  $('purge-items').replaceChildren(...batches.slice(0,8).map(batch=>make('li','',batchTitle(batch))),...(batches.length>8?[make('li','',`ほか${batches.length-8}件`)]:[]));
+  const dialog=$('purge-dialog');dialog.querySelector('[data-error]').hidden=true;dialog.showModal();
+}
+async function purgeItems(){
+  if(busy||!purging.length)return;
+  const result=await change({op:'purge',ids:purging},$('purge-dialog'));if(!result)return;
+  $('purge-dialog').close();purging=[];selectedTrash.clear();render();$('library-status').textContent='ごみ箱の項目を完全に削除しました。';
 }
 async function restoreItems(ids){
   if(busy||!ids.length)return;
@@ -517,12 +534,14 @@ function attachDrag(element,items){
     const payload=included?{lectures:[...selected],folders:[...selectedFolders]}:{lectures:[...items.lectures],folders:[...items.folders]};
     const cats=new Set([...data.lectures.filter(item=>payload.lectures.includes(item.name)),...data.folders.filter(item=>payload.folders.includes(item.id))].map(item=>item.category));
     if(!cats.size){event.preventDefault();return;}
-    dragging={...payload,category:cats.size===1?[...cats][0]:null};event.dataTransfer.clearData();event.dataTransfer.effectAllowed='move';event.dataTransfer.setData('application/x-sakusura-library',JSON.stringify(dragging));event.dataTransfer.setData('text/plain',`${payload.lectures.length+payload.folders.length}件の項目`);
+    // 共有で受け取った講義だけを運ぶときは、送り主のカテゴリに関係なく自分のカテゴリ・フォルダーへ移せる（「整理」と同じ）。
+    const fromInbox=!payload.folders.length&&payload.lectures.length>0&&payload.lectures.every(name=>data.lectures.find(item=>item.name===name)?.share?.inbox);
+    dragging={...payload,fromInbox,category:cats.size===1?[...cats][0]:null};event.dataTransfer.clearData();event.dataTransfer.effectAllowed='move';event.dataTransfer.setData('application/x-sakusura-library',JSON.stringify(dragging));event.dataTransfer.setData('text/plain',`${payload.lectures.length+payload.folders.length}件の項目`);
     element.classList.add('drag-source');document.body.classList.add('dragging-items');event.stopPropagation();
   });
   element.addEventListener('dragend',clearDrag);
 }
-function validDrop(target){return dragging&&!busy&&(target.trash||target.category===dragging.category&&!dragging.folders.some(id=>target.folderId&&within(target.folderId,id)));}
+function validDrop(target){return dragging&&!busy&&(target.trash||dragging.fromInbox&&target.category&&target.category!=='other'||target.category===dragging.category&&!dragging.folders.some(id=>target.folderId&&within(target.folderId,id)));}
 function attachDrop(element,targetOf){
   element.dataset.dropZone='true';
   element.addEventListener('dragover',event=>{
@@ -535,7 +554,8 @@ function attachDrop(element,targetOf){
     if(!dragging)return;event.preventDefault();event.stopPropagation();
     const target=targetOf(),valid=validDrop(target),payload=dragging;clearDrag();if(!valid)return;
     if(target.trash){openDelete(payload);return;}
-    if(!await change({op:'move',lectures:payload.lectures,folders:payload.folders,category:target.category,folderId:target.folderId}))return;
+    const body=payload.fromInbox?{op:'assign',lectures:payload.lectures,category:target.category,folderId:target.folderId}:{op:'move',lectures:payload.lectures,folders:payload.folders,category:target.category,folderId:target.folderId};
+    if(!await change(body))return;
     clearSelection();render();$('library-status').textContent='ドラッグした項目を移動しました。';
   });
 }
@@ -625,6 +645,9 @@ if (new URLSearchParams(location.search).get('view') === 'reports') {
   });
   $('clear-selection').addEventListener('click',()=>{clearSelection();renderTree();renderLectures();});$('move-selected').addEventListener('click',()=>openMove([...selected],[...selectedFolders]));
   $('restore-selected').addEventListener('click',()=>restoreItems([...selectedTrash]));
+  $('purge-selected').addEventListener('click',()=>openPurge([...selectedTrash]));
+  $('empty-trash').addEventListener('click',()=>openPurge((data.trash??[]).map(batch=>batch.id)));
+  $('purge-submit').addEventListener('click',purgeItems);
   window.addEventListener('popstate', () => { if (data) { showError(); $('library-status').textContent = ''; restoreView(); } });
   window.addEventListener('pagehide', saveHistory);
   main.addEventListener('scrollend', saveHistory);

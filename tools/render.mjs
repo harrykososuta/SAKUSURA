@@ -22,13 +22,16 @@ const FPS = 30;
 const FADE = 0.25; // CSSの .reveal のフェードと同じ長さ
 export const EXPORT_DIR = join(ROOT, 'exports');
 
-function run(command, args, { quiet = false } = {}) {
+// signal：書き出しの中止。中止されたら ffmpeg を止める。
+function run(command, args, { quiet = false, signal } = {}) {
   return new Promise((resolve, reject) => {
-    const child = spawn(command, args, { stdio: ['ignore', 'ignore', 'pipe'], windowsHide: true });
+    if (signal?.aborted) { reject(signal.reason); return; }
+    const child = spawn(command, args, { stdio: ['ignore', 'ignore', 'pipe'], windowsHide: true, ...(signal ? { signal } : {}) });
     let stderr = '';
     child.stderr.on('data', data => { stderr = (stderr + data.toString()).slice(-3000); });
-    child.on('error', reject);
-    child.on('exit', code => code === 0 ? resolve() : reject(new Error(quiet ? `exit ${code}` : `ffmpeg が失敗しました（exit ${code}）\n${stderr.trim()}`)));
+    // 中止のときは、ffmpeg が実際に終わる（exit）まで待ってから返す。先に返すと、まだ開いている動画ファイルを消せない（Windows）。
+    child.on('error', error => { if (!signal?.aborted || child.pid === undefined) reject(signal?.aborted ? signal.reason : error); });
+    child.on('exit', code => signal?.aborted ? reject(signal.reason) : code === 0 ? resolve() : reject(new Error(quiet ? `exit ${code}` : `ffmpeg が失敗しました（exit ${code}）\n${stderr.trim()}`)));
   });
 }
 
@@ -76,15 +79,15 @@ export async function nextExportPath(name, directory = EXPORT_DIR) {
 }
 
 // 1コマずつ撮ったスライド：各画像を次の画像までの長さで並べる（ffmpeg の concat 形式）。
-async function renderMotionClip(ffmpeg, item, shotOf, output) {
+async function renderMotionClip(ffmpeg, item, shotOf, output, signal) {
   const list = `${output}.txt`;
   const file = k => `file '${shotOf(k).replaceAll('\\', '/')}'`;
   const lines = item.shots.flatMap((shot, k) => [file(k), `duration ${(((item.shots[k + 1]?.frame ?? item.frames) - shot.frame) / FPS).toFixed(6)}`]);
   await writeFile(list, [...lines, file(item.shots.length - 1)].join('\n') + '\n', 'utf8');
-  await run(ffmpeg, ['-y', '-loglevel', 'error', '-f', 'concat', '-safe', '0', '-i', list, '-vf', `fps=${FPS},format=yuv420p`, '-frames:v', String(item.frames), '-r', String(FPS), '-c:v', 'libx264', '-preset', 'medium', '-crf', '18', '-tune', 'stillimage', '-pix_fmt', 'yuv420p', output]);
+  await run(ffmpeg, ['-y', '-loglevel', 'error', '-f', 'concat', '-safe', '0', '-i', list, '-vf', `fps=${FPS},format=yuv420p`, '-frames:v', String(item.frames), '-r', String(FPS), '-c:v', 'libx264', '-preset', 'medium', '-crf', '18', '-tune', 'stillimage', '-pix_fmt', 'yuv420p', output], { signal });
 }
 
-async function renderSlideClip(ffmpeg, item, shotOf, output) {
+async function renderSlideClip(ffmpeg, item, shotOf, output, signal) {
   const inputs = [], filters = [];
   item.states.forEach((state, k) => {
     const next = item.states[k + 1];
@@ -95,10 +98,12 @@ async function renderSlideClip(ffmpeg, item, shotOf, output) {
   });
   const last = item.states.length > 1 ? `[x${item.states.length - 1}]` : '[0]';
   filters.push(`${last}format=yuv420p[v]`);
-  await run(ffmpeg, ['-y', '-loglevel', 'error', ...inputs, '-filter_complex', filters.join(';'), '-map', '[v]', '-frames:v', String(item.frames), '-r', String(FPS), '-c:v', 'libx264', '-preset', 'medium', '-crf', '18', '-tune', 'stillimage', '-pix_fmt', 'yuv420p', output]);
+  await run(ffmpeg, ['-y', '-loglevel', 'error', ...inputs, '-filter_complex', filters.join(';'), '-map', '[v]', '-frames:v', String(item.frames), '-r', String(FPS), '-c:v', 'libx264', '-preset', 'medium', '-crf', '18', '-tune', 'stillimage', '-pix_fmt', 'yuv420p', output], { signal });
 }
 
-export async function renderLecture(name, { tail = 2, keep = false, silent = false, log = console.log } = {}) {
+// signal（AbortSignal）で中止できる。中止すると撮影・ffmpeg を止め、作業フォルダーと書きかけの MP4 を消して reason を投げる。
+export async function renderLecture(name, { tail = 2, keep = false, silent = false, log = console.log, signal } = {}) {
+  const stopIfAborted = () => signal?.throwIfAborted();
   const lecture = await loadLecture(name);
   // 無音：音声の代わりに表示時間を時間割に使う（再生画面の無音リハーサルと同じ）。
   const audio = silent ? Object.fromEntries(lecture.slides.map(slide => [slide.id, { ready: true, duration: slide.plannedSeconds }])) : await audioManifest(name, lecture, await loadTtsConfig());
@@ -114,13 +119,21 @@ export async function renderLecture(name, { tail = 2, keep = false, silent = fal
   await rm(work, { recursive: true, force: true });
   await mkdir(work, { recursive: true });
   const shotOf = (item, k) => join(work, `${item.id}-${String(k).padStart(4, '0')}.png`);
-
-  let session, server;
+  const partial = join(EXPORT_DIR, `${name}.part.mp4`);
   try {
+  let session, server;
+  // 撮影中に中止されたら、待ち中の操作の終わりを待たずにすぐ抜ける（ブラウザとサーバーは finally で閉じる）。
+  let rejectAborted;
+  const aborted = new Promise((_, reject) => { rejectAborted = reject; }); aborted.catch(() => {});
+  const onAbort = () => rejectAborted(signal.reason);
+  signal?.addEventListener('abort', onAbort, { once: true });
+  const capture = (async () => {
     // 1. 撮影
     session = await launchBrowser();
+    if (signal?.aborted) { await session.close(); stopIfAborted(); }
     const { cdp, sessionId } = session;
     server = await createStudioServer({ port: 0 });
+    if (signal?.aborted) { server.close(); stopIfAborted(); }
     await cdp.send('Page.navigate', { url: `http://127.0.0.1:${server.address().port}/?lecture=${encodeURIComponent(name)}&record=1` }, sessionId);
     await until(() => cdp.evaluate('!!window.slideStudio?.player'), 'プレイヤーを読み込めません');
     await cdp.evaluate("document.fonts.ready.then(() => { const style = document.createElement('style'); style.textContent = '.reveal{transition:none!important}'; document.head.append(style); slideStudio.frames = true; return true; })");
@@ -128,11 +141,13 @@ export async function renderLecture(name, { tail = 2, keep = false, silent = fal
     const stage = await cdp.evaluate('JSON.stringify(document.getElementById("stage").getBoundingClientRect())').then(JSON.parse);
     if (Math.abs(stage.width - 1920) > 1 || Math.abs(stage.height - 1080) > 1) throw new Error('録画モードの画面が1920×1080ではありません');
     for (const item of plan) {
+      stopIfAborted();
       await cdp.evaluate(`slideStudio.player.load(${item.index})`);
       await until(() => cdp.evaluate("[...document.querySelectorAll('#slide-content img')].every(img => img.complete && img.naturalWidth > 0)"), `スライド${item.id}の画像を読み込めません`);
       if (item.shots) {
         const slide = lecture.slides[item.index];
         for (const [k, shot] of item.shots.entries()) {
+          stopIfAborted();
           await cdp.evaluate(`slideStudio.player.seek(${shot.time})`);
           const expected = JSON.stringify(JSON.stringify([...cueState(slide.cues, shot.time)].sort()));
           await until(() => cdp.evaluate(`JSON.stringify([...document.querySelectorAll('[data-block].visible')].map(el => el.dataset.block).sort()) === ${expected}`), `スライド${item.id}の表示が時刻 ${shot.time} の状態になりません`);
@@ -154,7 +169,11 @@ export async function renderLecture(name, { tail = 2, keep = false, silent = fal
       }
       log(`撮影 ${item.id}（${item.states.length}画面）`);
     }
-  } finally {
+  })();
+  capture.catch(() => {});
+  try { await Promise.race([capture, aborted]); }
+  finally {
+    signal?.removeEventListener('abort', onAbort);
     if (session) await session.close();
     if (server) await new Promise(resolve => server.close(resolve));
   }
@@ -162,28 +181,34 @@ export async function renderLecture(name, { tail = 2, keep = false, silent = fal
   // 2. スライドごとの映像 → 連結 → 音声（WAV＋間の無音）と合わせてMP4
   const clips = [];
   for (const item of plan) {
+    stopIfAborted();
     const clip = join(work, `clip-${item.id}.mp4`);
-    await (item.shots ? renderMotionClip : renderSlideClip)(ffmpeg, item, k => shotOf(item, k), clip);
+    await (item.shots ? renderMotionClip : renderSlideClip)(ffmpeg, item, k => shotOf(item, k), clip, signal);
     clips.push(clip);
     log(`映像 ${item.id}（${item.span.toFixed(1)}秒）`);
   }
   const list = join(work, 'clips.txt');
   await writeFile(list, clips.map(clip => `file '${clip.replaceAll('\\', '/')}'`).join('\n') + '\n', 'utf8');
   const video = join(work, 'video.mp4');
-  await run(ffmpeg, ['-y', '-loglevel', 'error', '-f', 'concat', '-safe', '0', '-i', list, '-c', 'copy', video]);
+  await run(ffmpeg, ['-y', '-loglevel', 'error', '-f', 'concat', '-safe', '0', '-i', list, '-c', 'copy', video], { signal });
   const seconds = plan.reduce((sum, item) => sum + item.frames, 0) / FPS;
   const wavs = plan.flatMap(item => ['-i', join(lectureRoot(name), 'audio', `${item.id}.wav`)]);
   const audioFilters = plan.map((item, i) => `[${i + 1}:a]aresample=48000,atrim=end=${item.audioSeconds.toFixed(4)},apad=whole_dur=${item.audioSeconds.toFixed(4)}[a${i}]`);
   audioFilters.push(`${plan.map((_, i) => `[a${i}]`).join('')}concat=n=${plan.length}:v=0:a=1[a]`);
   await mkdir(EXPORT_DIR, { recursive: true });
   const output = await nextExportPath(name);
-  const partial = join(EXPORT_DIR, `${name}.part.mp4`);
   // 無音でも再生ソフトで扱いやすいよう、無音の音声トラックを入れる。
-  if (silent) await run(ffmpeg, ['-y', '-loglevel', 'error', '-i', video, '-f', 'lavfi', '-t', seconds.toFixed(4), '-i', 'anullsrc=r=48000:cl=stereo', '-map', '0:v', '-map', '1:a', '-c:v', 'copy', '-c:a', 'aac', '-b:a', '128k', '-shortest', '-movflags', '+faststart', partial]);
-  else await run(ffmpeg, ['-y', '-loglevel', 'error', '-i', video, ...wavs, '-filter_complex', audioFilters.join(';'), '-map', '0:v', '-map', '[a]', '-c:v', 'copy', '-c:a', 'aac', '-b:a', '192k', '-ac', '2', '-movflags', '+faststart', partial]);
+  if (silent) await run(ffmpeg, ['-y', '-loglevel', 'error', '-i', video, '-f', 'lavfi', '-t', seconds.toFixed(4), '-i', 'anullsrc=r=48000:cl=stereo', '-map', '0:v', '-map', '1:a', '-c:v', 'copy', '-c:a', 'aac', '-b:a', '128k', '-shortest', '-movflags', '+faststart', partial], { signal });
+  else await run(ffmpeg, ['-y', '-loglevel', 'error', '-i', video, ...wavs, '-filter_complex', audioFilters.join(';'), '-map', '0:v', '-map', '[a]', '-c:v', 'copy', '-c:a', 'aac', '-b:a', '192k', '-ac', '2', '-movflags', '+faststart', partial], { signal });
+  stopIfAborted();
   await rename(partial, output);
   if (!keep) await rm(work, { recursive: true, force: true });
   return { output, seconds, silent, slides: plan.length, screens: plan.reduce((sum, item) => sum + (item.shots ?? item.states).length, 0) };
+  } catch (error) {
+    // 中止したときは、途中の撮影画像と書きかけの MP4 を残さない。
+    if (signal?.aborted) { await rm(work, { recursive: true, force: true }).catch(() => {}); await rm(partial, { force: true }).catch(() => {}); }
+    throw error;
+  }
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {

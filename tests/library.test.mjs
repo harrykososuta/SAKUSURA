@@ -166,3 +166,38 @@ test('受け取ったカテゴリ未設定の講義を「整理」でほかの�
     assert.equal(view.lectures.find(item=>item.name==='shared-test').folderId,null);
   } finally { await rm(root,{recursive:true,force:true}); }
 });
+
+test('ごみ箱の項目を完全に削除すると、記録から外したあと講義のファイルを消す（ほかのごみ箱の項目は残す）',async()=>{
+  const root=await mkdtemp(join(tmpdir(),'sakusura-library-test-'));
+  try {
+    let current=structuredClone(lectures);const removed=[];
+    const store=createLibraryStore({directory:root,getCategories,getLectures:async()=>structuredClone(current),removeLecture:async name=>{removed.push(name);current=current.filter(item=>item.name!==name);}});
+    let view=await store.snapshot();
+    view=await store.change({revision:view.revision,op:'create',name:'解剖',category:'cat-a'});const folder=view.createdId;
+    view=await store.change({revision:view.revision,op:'assign',lectures:['va-test'],folderId:folder});
+    view=await store.change({revision:view.revision,op:'trash',folders:[folder]});
+    view=await store.change({revision:view.revision,op:'trash',lectures:['ai-test']});
+    const [first,second]=view.trash;
+    await assert.rejects(store.change({revision:view.revision,op:'purge',ids:['missing']}),{status:404});
+    await assert.rejects(store.change({revision:view.revision,op:'purge',ids:[]}),{status:422});
+    view=await store.change({revision:view.revision,op:'purge',ids:[first.id]});
+    assert.deepEqual(removed,['va-test']);assert.deepEqual(view.trash.map(item=>item.id),[second.id]);
+    assert.deepEqual(view.lectures.map(item=>item.name).sort(),['va-test-2']);
+    assert.equal(await store.isTrashed('ai-test'),true);
+  } finally { assert.ok(resolve(root).startsWith(resolve(tmpdir())+sep)&&root.includes('sakusura-library-test-'));await rm(root,{recursive:true,force:true}); }
+});
+
+test('完全削除のファイル削除は、講義フォルダーと検証結果だけを消し、範囲外の名前を拒否する',async()=>{
+  const { removeLectureFiles } = await import('../tools/lib/library-store.mjs');
+  const { mkdir } = await import('node:fs/promises');
+  const root=await mkdtemp(join(tmpdir(),'sakusura-library-test-'));
+  try {
+    const directory=join(root,'lectures'),reports=join(root,'reports');
+    for(const dir of [join(directory,'va-old','audio'),join(directory,'va-keep'),join(reports,'va-old')])await mkdir(dir,{recursive:true});
+    await writeFile(join(directory,'va-old','lecture.json'),'{}');
+    await removeLectureFiles('va-old',{directory,reports});
+    assert.deepEqual((await readdir(directory)).sort(),['va-keep']);assert.deepEqual(await readdir(reports),[]);
+    await assert.rejects(removeLectureFiles('../va-keep',{directory,reports}));
+    assert.deepEqual(await readdir(directory),['va-keep']);
+  } finally { assert.ok(resolve(root).startsWith(resolve(tmpdir())+sep)&&root.includes('sakusura-library-test-'));await rm(root,{recursive:true,force:true}); }
+});

@@ -35,19 +35,30 @@ export function createRenderJobs({ precheck = checkReady, render = renderLecture
       busy(name);
       const { count } = await precheck(name, { silent });
       busy(name); // 確認中に別の書き出しが始まった場合も二重に実行しない。
-      const job = { id: randomUUID(), name, silent, state: 'running', count, completed: 0, step: '準備中', warnings: [], error: null, output: null, seconds: null, startedAt: Date.now(), finishedAt: null };
+      const controller = new AbortController();
+      const job = { id: randomUUID(), name, silent, controller, state: 'running', count, completed: 0, step: '準備中', warnings: [], error: null, output: null, seconds: null, startedAt: Date.now(), finishedAt: null };
       jobs.set(job.id, job);
       for (const [id, item] of jobs) if (jobs.size > 50 && item.state !== 'running') jobs.delete(id);
       Promise.resolve().then(async () => {
         try {
-          const result = await render(name, { silent, log: message => {
+          const result = await render(name, { silent, signal: controller.signal, log: message => {
             if (message.startsWith('注意')) { job.warnings.push(message); return; }
             if (/^(撮影|映像) /.test(message)) job.completed = Math.min(job.count, job.completed + 1);
             job.step = message;
           } });
           Object.assign(job, { state: 'completed', finishedAt: Date.now(), step: '完了', completed: job.count, output: relative(ROOT, result.output).replaceAll('\\', '/'), seconds: result.seconds });
-        } catch (error) { Object.assign(job, { state: 'failed', finishedAt: Date.now(), error: String(error.message ?? error).slice(0, 600) }); }
+        } catch (error) {
+          if (controller.signal.aborted) Object.assign(job, { state: 'cancelled', finishedAt: Date.now(), step: '中止しました' });
+          else Object.assign(job, { state: 'failed', finishedAt: Date.now(), error: String(error.message ?? error).slice(0, 600) });
+        } finally { delete job.controller; }
       });
+      return publicJob(job);
+    },
+    // 書き出しを中止する。止まるまで（ffmpeg・撮影の終了と後片付け）少しかかるため、状態は「中止中」にしてすぐ返す。
+    cancel(name, id) {
+      const job = id ? jobs.get(id) : running();
+      if (!job || job.name !== name || job.state !== 'running') fail(409, 'この講義で書き出し中の動画はありません。');
+      job.step = '中止しています…'; job.controller?.abort(new Error('動画の書き出しを中止しました。'));
       return publicJob(job);
     },
     get(name, id) {

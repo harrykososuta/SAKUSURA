@@ -50,6 +50,8 @@
 .design-tile-meta > .design-in-use { color:var(--ui-accent-ink); font-weight:700; }
 .design-tile-foot { display:flex; align-items:center; justify-content:space-between; gap:8px; padding:0 10px 8px 14px; min-height:36px; }
 .design-tile-foot > small { font-size:10px; color:var(--ui-text-muted); }
+.template-edit-link { margin-left:auto; padding:5px 9px; border-radius:6px; background:var(--ui-accent-soft); color:var(--ui-accent-ink); text-decoration:none; font-size:12px; font-weight:600; }
+.template-edit-link:hover { text-decoration:underline; }
 .design-tile-menu { position:relative; }
 .design-tile-menu summary { list-style:none; width:30px; height:28px; display:grid; place-items:center; border-radius:6px; color:var(--ui-text-muted); font-size:19px; cursor:pointer; }
 .design-tile-menu summary::-webkit-details-marker { display:none; }

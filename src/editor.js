@@ -102,6 +102,7 @@ function updateState(message) {
   $('tts-prepare').disabled = !lecture || loading || saving || ttsPreparing || activeJob?.state === 'running';
   $('tts-scope').disabled = $('tts-prepare').disabled;
   $('slide-insert').disabled = !lecture || loading || saving;
+  $('open-slide-overview').disabled = !lecture || loading || saving;
   $('slide-blank').disabled = !lecture || featureBusy();
   $('version-history') && ($('version-history').disabled = !lecture || loading || saving || ttsPreparing || activeJob?.state === 'running');
   imageEditor?.sync();
@@ -207,10 +208,37 @@ function miniSlide(deck, i, deckImages) {
   const shadow = mini.attachShadow({ mode: 'open' });
   shadow.innerHTML = '<link rel="stylesheet" href="/src/style.css"><section id="stage"><div class="slide-header"><span id="eyebrow"></span><strong id="brand"></strong></div><div id="slide-content"></div><footer class="slide-footer"><span id="lecture-title"></span><span id="slide-number"></span></footer></section>';
   const thumbnail = shadow.getElementById('stage');
-  const draw = () => { renderSlide(thumbnail, deck, i, deckImages); thumbnail.querySelectorAll('[data-block]').forEach(e => e.classList.add('visible')); resizeThumbnails(); };
+  const draw = () => { renderSlide(thumbnail, deck, i, deckImages); thumbnail.querySelectorAll('[data-block]').forEach(e => e.classList.add('visible')); thumbnail.style.transform = `scale(${mini.clientWidth / 1920})`; };
   draw(); shadow.querySelector('link').addEventListener('load', draw, { once: true });
   return mini;
 }
+const overview = $('editor-slide-overview'), overviewGrid = $('slide-overview-grid');
+$('open-slide-overview').addEventListener('click', () => {
+  const deckImages = images();
+  $('slide-overview-title').textContent = `スライド一覧（${lecture.slides.length}枚）`;
+  const cards = lecture.slides.map((item, i) => {
+    const button = document.createElement('button');
+    button.type = 'button'; button.className = 'slide-item'; button.dataset.slideId = item.id;
+    button.setAttribute('aria-current', String(i === index));
+    const caption = document.createElement('span');
+    caption.textContent = `${i + 1}. ${plainText(item.title)}`;
+    button.append(miniSlide(lecture, i, deckImages), caption);
+    return button;
+  });
+  overviewGrid.replaceChildren(...cards);
+  overview.showModal(); resizeThumbnails();
+  cards[index].focus();
+});
+overviewGrid.addEventListener('click', event => {
+  const button = event.target.closest('[data-slide-id]');
+  if (!button) return;
+  const next = slideIndexOf(button.dataset.slideId);
+  overview.close();
+  if (next >= 0) pickSlide(next, {});
+});
+$('close-slide-overview').addEventListener('click', () => overview.close());
+overview.addEventListener('close', () => { if (!overview.open) overviewGrid.replaceChildren(); });
+new ResizeObserver(resizeThumbnails).observe(overviewGrid);
 function renderList(onlyIndex) {
   const deck = lecture, deckImages = images();
   if (onlyIndex === undefined) $('slide-list').replaceChildren();
@@ -485,6 +513,7 @@ function navigate(i, keepPicked = false) {
 
 // keep：同じ講義を読み込み直すとき（AI・別の画面での変更の反映）は、表示中のスライドと選択を保つ。
 async function load(nameToLoad, { keep = false, message } = {}) {
+  if (overview.open) overview.close();
   const position = keep && nameToLoad === name && lecture ? { index, selected } : null;
   const op = ++loadingId; loading = true; clearTimeout(jobTimer); activeJob = null; if (!position) $('tts-progress').textContent = ''; updateState(); showError(); media.pause();
   try {

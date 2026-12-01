@@ -54,13 +54,16 @@ export async function checkLecture(name = 'demo', { production = false, silent =
   if (pendingImages.length) (production ? errors : warnings).push(`画像が未生成です（${pendingImages.join(', ')}）。npm run images -- --lecture ${name} で依頼書を作り、Codexに生成を依頼してください`);
   if (lecture.source) { try { await access(join(ROOT, lecture.source)); } catch { warnings.push(`元資料 ${lecture.source} が見つかりません`); } }
   const shapes = shapeNotices(lecture);
+  const outline = lecture.slides.map((slide, index) => ({
+    page: index + 1, title: plainText(slide.title), layout: slide.layout
+  }));
   for (const item of shapes.unread) warnings.push(`${item.slide}: 追加した文字「${item.text}」はナレーションで読まれていません（読ませる場合は原稿に足し、このスライドの音声だけ作り直します）`);
   for (const item of shapes.untimed) warnings.push(`${item.slide}: 追加した${item.name}の表示タイミングが未設定です（スライドの最初から表示されます）`);
   const ready = Object.values(audio).filter(item => item.ready).length;
   const deviation = Math.abs(duration - lecture.targetSeconds) / lecture.targetSeconds;
   if (deviation > 0.15) (production ? errors : warnings).push(`総尺 ${duration.toFixed(2)}秒 / 目標 ${lecture.targetSeconds}秒（許容差15%を超過）`);
   if (ready !== lecture.slides.length) warnings.push('総尺には未生成スライドの予定秒数を含みます');
-  return { name, title: lecture.title, mode: production ? 'production' : 'preview', silent, passed: !errors.length, generatedAt: new Date().toISOString(), slides: lecture.slides.length, audioReady: ready, duration: +duration.toFixed(3), targetSeconds: lecture.targetSeconds, errors, warnings, shapes, audio };
+  return { name, title: lecture.title, mode: production ? 'production' : 'preview', silent, passed: !errors.length, generatedAt: new Date().toISOString(), slides: lecture.slides.length, outline, audioReady: ready, duration: +duration.toFixed(3), targetSeconds: lecture.targetSeconds, errors, warnings, shapes, audio };
 }
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   try {

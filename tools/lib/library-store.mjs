@@ -1,5 +1,5 @@
-import { readdir, readFile, writeFile, mkdir, rename, unlink, stat } from 'node:fs/promises';
-import { join } from 'node:path';
+import { readdir, readFile, writeFile, mkdir, rename, unlink, stat, rm } from 'node:fs/promises';
+import { join, resolve, sep } from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { ROOT, slugOf, readJson } from './project.mjs';
 import { revisionOf } from './editor-store.mjs';
@@ -35,6 +35,14 @@ export async function setLectureCategory(name, category, directory = LECTURES) {
 }
 
 const error = (status, message) => { throw Object.assign(new Error(message), { status }); };
+// ごみ箱の「完全に削除」：講義フォルダー（lecture.json・音声・画像）と検証結果（reports/<slug>）を消す。書き出した動画・PDF（exports/）は残す。
+export async function removeLectureFiles(name, { directory = LECTURES, reports = join(ROOT, 'reports') } = {}) {
+  for (const parent of [directory, reports]) {
+    const target = resolve(parent, slugOf(name));
+    if (!target.startsWith(resolve(parent) + sep)) error(400, '講義名を確認してください。');
+    await rm(target, { recursive: true, force: true, maxRetries: 4, retryDelay: 200 });
+  }
+}
 // カテゴリの一覧は designs/category-presets.json（デザイン画面で追加・削除できる）。一覧にないカテゴリの講義は「カテゴリ未設定」に入れる。
 const OTHER = { id: 'other', name: 'カテゴリ未設定', color: '#738097' };
 export async function libraryCategories() {
@@ -121,7 +129,7 @@ function folderPath(data, folderId) {
   return names.join(' / ');
 }
 
-export function createLibraryStore({ directory = join(ROOT, 'library'), getLectures: loadLectures = listLectures, getCategories = libraryCategories, leaveInbox = leaveShareInbox, setCategory = setLectureCategory } = {}) {
+export function createLibraryStore({ directory = join(ROOT, 'library'), getLectures: loadLectures = listLectures, getCategories = libraryCategories, leaveInbox = leaveShareInbox, setCategory = setLectureCategory, removeLecture = removeLectureFiles } = {}) {
   // 一覧にないカテゴリの講義は「カテゴリ未設定」として扱う。
   async function getLectures() {
     const ids = new Set((await getCategories()).map(item => item.id));
@@ -149,7 +157,7 @@ export function createLibraryStore({ directory = join(ROOT, 'library'), getLectu
     const run = queue.catch(() => {}).then(async () => {
       const current = await read();
       if (!body || body.revision !== current.revision) error(409, '別の画面で分類が変更されています。一覧を更新してから、もう一度操作してください。');
-      const data = structuredClone(current.data); let createdId = null, moved = [], recategorized = [];
+      const data = structuredClone(current.data); let createdId = null, moved = [], recategorized = [], purged = [];
       const activeLectures = async () => { const deleted=hiddenNames(data);return (await getLectures()).filter(item=>!deleted.has(item.name)); };
       if (body.op === 'create' || body.op === 'rename') {
         const name = normalizedName(body.name);
@@ -206,6 +214,14 @@ export function createLibraryStore({ directory = join(ROOT, 'library'), getLectu
         data.folders=combined;
         for(const batch of batches)for(const [name,id] of Object.entries(batch.assignments))if(data.folders.some(item=>item.id===id))data.assignments[name]=id;
         data.trash=data.trash.filter(batch=>!body.ids.includes(batch.id));
+      } else if (body.op === 'purge') {
+        // ごみ箱の項目を完全に削除する（元に戻せない）。分類の記録から外したあと、講義のファイルを消す。
+        if(!Array.isArray(body.ids)||!body.ids.length||body.ids.length>500||!body.ids.every(id=>typeof id==='string'))error(422,'完全に削除する項目を選択してください（500件まで）。');
+        const batches=[...new Set(body.ids)].map(id=>(data.trash??[]).find(item=>item.id===id));
+        if(batches.some(item=>!item))error(404,'ごみ箱の項目が見つかりません。一覧を更新してください。');
+        const kept=new Set(data.trash.filter(batch=>!body.ids.includes(batch.id)).flatMap(batch=>batch.lectures.map(item=>item.name)));
+        purged=[...new Set(batches.flatMap(batch=>batch.lectures.map(item=>item.name)))].filter(name=>!kept.has(name));
+        data.trash=data.trash.filter(batch=>!body.ids.includes(batch.id));
       } else if (body.op === 'delete') {
         const folder = data.folders.find(item => item.id === body.id);
         if (!folder) error(404, 'フォルダーが見つかりません。');
@@ -251,6 +267,10 @@ export function createLibraryStore({ directory = join(ROOT, 'library'), getLectu
         if ((await read()).revision !== current.revision) error(409, '保存中に別の変更が見つかりました。一覧を更新してください。');
         await rename(temporary, path);
       } finally { await unlink(temporary).catch(err => { if (err.code !== 'ENOENT') throw err; }); }
+      // 記録を保存できてから、講義のファイルを消す（消せなかったものは一覧に戻るので、失った記録だけが残ることはない）。
+      const failed = [];
+      for (const name of purged) await removeLecture(name).catch(() => failed.push(name));
+      if (failed.length) error(500, `一部の講義ファイルを削除できませんでした（${failed.join(', ')}）。ほかのアプリで開いていないか確認してください。`);
       return { ...await snapshot(), createdId };
     });
     queue = run; return run;

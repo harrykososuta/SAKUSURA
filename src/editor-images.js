@@ -3,7 +3,8 @@ import { fullCrop, validCrop, croppedPoint } from './image-data.js';
 
 export function initEditorImages({ current, commit }) {
   const $ = id => document.getElementById(id);
-  const button = document.createElement('button'); button.id = 'image-add'; button.type = 'button'; button.textContent = '画像'; button.title = '画像を追加・差し替え・トリミング';
+  const button = document.createElement('button'); button.id = 'image-add'; button.type = 'button'; button.title = '画像を追加・差し替え・トリミング';
+  button.innerHTML = '<svg class="tool-icon" viewBox="0 0 20 20" aria-hidden="true"><rect x="3" y="3.5" width="14" height="13" rx="2"/><circle cx="7.4" cy="7.5" r="1.2"/><path d="m4 14 4-3 2.2 1.8L13 9l3.5 4.5"/></svg>画像';
   document.querySelector('.add-shapes').append(button);
   const dialog = document.createElement('dialog'); dialog.id = 'image-dialog'; dialog.className = 'image-dialog'; dialog.setAttribute('aria-labelledby', 'image-title');
   dialog.innerHTML = `<div class="feature-head"><h2 id="image-title">画像を追加・差し替え</h2><button id="image-close" type="button" aria-label="閉じる">×</button></div>

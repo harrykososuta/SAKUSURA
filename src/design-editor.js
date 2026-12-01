@@ -37,7 +37,17 @@ function numberField([path, label, min, max]) {
   const input = document.createElement('input'); input.type = 'number'; input.min = min; input.max = max; input.step = '1'; input.required = true;
   input.dataset.path = path; input.value = getDesignValue(draft.settings, path); input.setAttribute('aria-label', label);
   const hint = document.createElement('small'); hint.textContent = `${min}〜${max}px`;
-  wrapper.append(input, hint); return wrapper;
+  wrapper.append(input, hint);
+  const field = document.createElement('div');
+  const slider = document.createElement('input');
+  slider.type = 'range'; slider.min = min; slider.max = max; slider.step = input.step; slider.value = input.value;
+  slider.className = 'design-value-slider'; slider.setAttribute('aria-label', `${label}をスライダーで調整（px）`);
+  slider.addEventListener('input', () => {
+    input.value = slider.value;
+    input.dispatchEvent(new Event('input', { bubbles: true }));
+  });
+  input.addEventListener('input', () => { if (input.validity.valid) slider.value = input.value; });
+  field.append(wrapper, slider); return field;
 }
 function colorField(path, label) {
   const row = document.createElement('div'); row.className = 'theme-color-row';
@@ -53,6 +63,29 @@ function colorField(path, label) {
 function categoryFields() {
   $('category-color-heading').textContent = `${designCategories(draft)[category].name}の線と図形`;
   $('category-color-fields').replaceChildren(...[['primary', '主色'], ['accent', '差し色'], ['soft', '淡い色'], ['marker', 'マーカー']].map(([key, name]) => colorField(`categories.${category}.${key}`, name)));
+}
+function addPaletteChoices() {
+  if (pdfImportMode || draft.pdfSource) return;
+  const choices = document.createElement('div');
+  choices.className = 'design-palette-choices';
+  choices.setAttribute('role', 'group'); choices.setAttribute('aria-label', '選択中のカテゴリに配色を適用');
+  for (const [label, primary, accent, soft, marker] of [
+    ['青緑', '#176466', '#de8654', '#d9eeeb', '#ffe5a6'],
+    ['紺青', '#284776', '#508bb0', '#dfeaf4', '#ffdf99'],
+    ['葡萄', '#67415e', '#b67a77', '#efe3ea', '#f6dcae']
+  ]) {
+    const button = document.createElement('button'); button.type = 'button';
+    button.textContent = label;
+    for (const color of [primary, accent, soft, marker]) {
+      const swatch = document.createElement('i'); swatch.style.backgroundColor = color; button.append(swatch);
+    }
+    button.addEventListener('click', () => {
+      Object.assign(draft.settings.categories[category], { primary, accent, soft, marker });
+      categoryFields(); change();
+    });
+    choices.append(button);
+  }
+  $('category-color-fields').before(choices);
 }
 function syncCategories() {
   category = designCategoryKey(draft, category);
@@ -206,6 +239,7 @@ async function load() {
   for (const sample of DESIGN_SAMPLES) { const option = document.createElement('option'); option.value = sample.layout; option.textContent = sample.name; $('preview-layout').append(option); }
   category = designCategoryKey(draft, params.get('category'));
   syncCategories();
+  addPaletteChoices();
   $('preview-layout').value = layout; $('preview-category').value = category;
   categoryFields(); layoutFields(); $('theme-fields').disabled = false; $('save-design').disabled = false;
   $('draft-state').textContent = editing ? '保存済み' : '新しいデザイン'; document.body.dataset.ready = 'true';

@@ -57,7 +57,26 @@ const BUILD_PRINT = `(() => {
   return document.fonts.ready.then(() => [...document.images].every(img => img.complete));
 })()`;
 
-export async function exportPdf(name, { base, log = () => {} } = {}) {
+// 印刷用文書の各ページで、見出し・要点がページ外や下端の帯（左下表題・ページ番号）へはみ出していないかを返す。
+const PDF_LAYOUT = `JSON.stringify([...document.querySelectorAll('.pdf-page')].map((page, index) => {
+  const p = page.getBoundingClientRect(), footer = page.querySelector('.slide-footer')?.getBoundingClientRect();
+  const document$ = !!page.querySelector('.layout-document');
+  const issues = [];
+  for (const block of page.querySelectorAll('#slide-content h1, #slide-content [data-block]')) {
+    const el = block.matches('.layout-timeline .blocks > [data-block]') ? block.querySelector('.block-body') || block : block;
+    const r = el.getBoundingClientRect(), text = (el.textContent || el.querySelector('img')?.alt || '画像').trim().slice(0, 30);
+    if (!r.width && !r.height) continue;
+    if (r.left < p.left - 1 || r.right > p.right + 1 || r.top < p.top - 1 || r.bottom > p.bottom + 1) issues.push('ページ外: ' + text);
+    else if (!document$ && footer && el.tagName !== 'H1' && r.bottom > footer.top - 10 + 1) issues.push('下端の帯に重なる: ' + text);
+    if (el.clientWidth && el.scrollWidth > el.clientWidth + 2) issues.push('枠の幅を超える: ' + text);
+    if (!document$ && el.clientHeight && el.scrollHeight > el.clientHeight + 2) issues.push('枠の高さを超える: ' + text);
+  }
+  return { page: index + 1, issues };
+}).filter(item => item.issues.length))`;
+// PDF のページ数（ページツリーの /Count の最大値）。
+export const pdfPageCount = buffer => Math.max(0, ...[...buffer.toString('latin1').matchAll(/\/Type\s*\/Pages\b[^>]*?\/Count\s+(\d+)|\/Count\s+(\d+)[^>]*?\/Type\s*\/Pages\b/g)].map(match => Number(match[1] ?? match[2])));
+
+export async function exportPdf(name, { base, log = () => {}, onLayout } = {}) {
   const lecture = await loadLecture(name); // 講義名と lecture.json を先に確かめる。
   let server, session;
   try {
@@ -85,6 +104,12 @@ export async function exportPdf(name, { base, log = () => {} } = {}) {
     }
     await until(() => cdp.evaluate(BUILD_PRINT), 'PDF用の画面を準備できません');
     await cdp.evaluate('new Promise(resolve => setTimeout(resolve, 200))');
+    // Harness の PDF 検査用：印刷のレイアウト（print メディア）で、各ページの文字がページ・下端の帯からはみ出していないか測る。
+    if (onLayout) {
+      await cdp.send('Emulation.setEmulatedMedia', { media: 'print' }, sessionId);
+      await cdp.evaluate('new Promise(resolve => setTimeout(resolve, 200))'); // 印刷用文書では requestAnimationFrame を止めている
+      onLayout(JSON.parse(await cdp.evaluate(PDF_LAYOUT)));
+    }
     // 1920×1080px（20×11.25インチ）を1ページに。背景色・図の色もそのまま残す。
     const { data } = await cdp.send('Page.printToPDF', { printBackground: true, preferCSSPageSize: true, paperWidth: 20, paperHeight: 11.25, marginTop: 0, marginBottom: 0, marginLeft: 0, marginRight: 0 }, sessionId);
     return Buffer.from(data, 'base64');

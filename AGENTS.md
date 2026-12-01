@@ -61,13 +61,15 @@
 
 ## 制作ループ
 
+構成・図解・原稿を作るときは [HTMLデッキ制作Skill](.claude/skills/sakusura-html-deck/SKILL.md) の「構成を決める」を使います。完成前に `reports/<slug>/harness.md` の見出しを通して読み、各ページで結論を支える図・数値・文を確認します。
+
 0. 元資料（PDF / Word / PowerPoint）は `input/` に置きます。`npm run inputs` で一覧を確認し、全ページ読んでから構成します（PDFはRead、Word・PowerPointは `npm run extract`。資料にない数値・事実は作らない。`lecture.json` の `source` に資料のパスを記録）。PowerPointは中身だけを使い、見た目は標準デザインで作り直します。
 1. テーマ・対象者・学習目標・資料・希望尺を整理します。内容が未指定なら実講義の台本を創作せず、テンプレート整備を進めます。
 2. ユーザーに選んでもらったデザインと構成ルールを付けて `npm run new -- --name <slug> --title "講義名" --number <演題番号> [--category <カテゴリ>] [--motion rich] --design <id> --rules <sakusura|free>` で標準構成12枚（5・9枚目が一文スライド）・予定600秒の講義を作り、見出し・要点・ナレーションを記入します。既存講義は上書きしません。
 3. （無音で作る場合は手順3〜5の代わりに `npm run timing -- --lecture <slug>` で表示時間を合わせ、6・8は `--silent` を付けます。）`npm run tts -- --lecture <slug> --check` で変更対象と文字数を確認します。生成前にユーザーに対象枚数と文字数を伝え、依頼範囲内の生成を進めます。
 4. `npm run tts -- --lecture <slug>` で変更分だけ生成します。試行を繰り返す前に失敗原因を確認します。全文を毎回再生成しません。
 5. 保存された音声を試聴し、読み・声・品質を確認します。`cues[].at` を実際の発話に合わせます。表示タイミングだけの修正ではTTSを再生成しません。
-6. `npm run harness -- --lecture <slug> --production --browser` を実行します。未生成音声・古いキャッシュ・無音・範囲外cue・総尺誤差15%超を解消します。
+6. `npm run harness -- --lecture <slug> --production --browser` を実行します。未生成音声・古いキャッシュ・無音・範囲外cue・総尺誤差15%超を解消します。PDFも配る講義では `--pdf`（PDFのページ数・はみ出し）、動きの仕組みを変えたときは `--motion` を足します。段階ごとに制限時間があり、止まっても `reports/<slug>/harness.md` に止まった段階が残ります。回帰テストの全文は `reports/<slug>/tests.log` です。
 7. `reports/<slug>/slide-*.png` を目視し、全スライドの改行・はみ出し・重なりを確認します。自動検査は文字の意味や発話一致を保証しません。
 8. 動画は `npm run render -- --lecture <slug>` で `exports/<slug>_001.mp4`（以降 _002 …。上書きせず残す）に書き出します（ffmpeg使用・課金なし）。再生画面の「動画を書き出す」ボタンも同じ処理です（サーバー側で実行し、同時に1本まで。全スライドの音声が揃うと押せます）。仕上がりの視聴確認はユーザーが行います。OBSで録る場合は短い試し録画で映像・音声・二重取り込み・解像度を確認後に本収録します（最終枚でプレイヤーは停止、OBS停止は手動）。
 9. PDFは `npm run pdf -- --lecture <slug>` で `exports/<slug>.pdf`（上書き）に書き出します。各スライドを最後まで進めた状態（要点・動きが出そろった画面）を1スライド1ページ（16:9）にし、文字はテキストのまま残すので選択・検索できます。音声は不要です。再生画面の「書き出し」→「PDFを書き出す」も同じ処理で、PDFをダウンロードとして保存します。

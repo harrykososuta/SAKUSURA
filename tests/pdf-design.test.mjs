@@ -4,7 +4,7 @@ import { mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, resolve, sep } from 'node:path';
 import { createDesignPdfStore } from '../tools/lib/design-pdf-store.mjs';
-import { createPdfDesignStore, pdfSourceFor } from '../tools/lib/pdf-design-store.mjs';
+import { createPdfDesignStore, pdfSourceFor, pdfEngineAvailable } from '../tools/lib/pdf-design-store.mjs';
 import { createDesignStore } from '../tools/lib/design-store.mjs';
 import { createCategoryDesignStore } from '../tools/lib/category-design-store.mjs';
 import { standardDesign, validateDesign } from '../src/design-theme.js';
@@ -18,7 +18,8 @@ async function fixture() {
   const categoryDesignStore = createCategoryDesignStore({ directory, designStore });
   return { directory, pdfStore, pdfDesignStore, designStore, categoryDesignStore, async close() { assert.ok(resolve(directory).startsWith(resolve(tmpdir()) + sep)); await rm(directory, { recursive: true, force: true }); } };
 }
-test('元PDFの全ページと文字の編集点を取り込み、キャッシュと参照先を照合する', async () => {
+const pdfSkip = await pdfEngineAvailable() ? false : 'PDF変換用のPythonとPyMuPDFがないため省略（PYTHON_PATH を設定すると実行）';
+test('元PDFの全ページと文字の編集点を取り込み、キャッシュと参照先を照合する', { skip: pdfSkip }, async () => {
   const f = await fixture();
   try {
     const pdf = await f.pdfStore.add(await readFile(new URL('./fixtures/design-reference.pdf', import.meta.url)), 'reference.pdf');

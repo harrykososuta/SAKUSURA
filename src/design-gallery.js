@@ -110,6 +110,12 @@ export async function initDesignGallery() {
     if (used.length) { const badge = make('span', 'design-in-use', '使用中'); badge.title = used.join('、'); badges.append(badge); }
     body.append(title, badges); link.append(thumbnail(entry), body);
     const footer = make('div', 'design-tile-foot'); footer.append(make('small', '', entry.updatedAt ? new Date(entry.updatedAt).toLocaleDateString('ja-JP') : '標準デザイン'));
+    if (entry.folder !== 'trash') {
+      const edit = make('a', 'template-edit-link', entry.builtin ? '複製して編集' : 'カスタマイズ');
+      edit.href = entry.builtin ? `/design/new?base=${encodeURIComponent(entry.id)}` : `/design/edit?theme=${encodeURIComponent(entry.id)}`;
+      edit.setAttribute('aria-label', `${entry.design.name}を${edit.textContent}`);
+      footer.append(edit);
+    }
     const menu = make('details', 'design-tile-menu'), summary = make('summary', '', '···'); summary.setAttribute('aria-label', `${entry.design.name}の操作`); summary.title = '移動・削除';
     const actions = make('div', 'design-tile-actions');
     function action(text, callback, danger = false) { const button = make('button', danger ? 'is-danger' : '', text); button.type = 'button'; button.addEventListener('click', () => { menu.open = false; callback(button); }); actions.append(button); return button; }

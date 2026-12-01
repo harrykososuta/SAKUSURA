@@ -69,7 +69,7 @@ async function poll() {
       const finishedNow = job => previous.get(job.id) === 'running' || (!previous.has(job.id) && job.finishedAt && (result.now ?? Date.now()) - job.finishedAt < 60000);
       if (previous) for (const job of jobs) if (job.state !== 'running' && finishedNow(job)) {
         await loadTitles();
-        toast(`${KIND[job.kind] ?? '作業'}が${job.state === 'completed' ? '完了しました' : 'できませんでした'}：${titleOf(job.name)}`, job.state === 'completed' ? 'done' : 'failed');
+        toast(`${KIND[job.kind] ?? '作業'}が${job.state === 'completed' ? '完了しました' : job.state === 'cancelled' ? '中止されました' : 'できませんでした'}：${titleOf(job.name)}`, job.state === 'completed' || job.state === 'cancelled' ? 'done' : 'failed');
       }
       baseline = new Map(jobs.map(job => [job.id, job.state]));
       paintButton(); paintPanel();

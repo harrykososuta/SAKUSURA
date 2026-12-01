@@ -7,7 +7,8 @@ import { ffmpegExecutable, wingetPackageRoots, FFMPEG_MISSING } from '../tools/l
 
 const packages = local => join(local, 'Microsoft', 'WinGet', 'Packages');
 
-test('LOCALAPPDATAが削られた起動でも、ホームと作業フォルダーからwingetの導入先を求める', () => {
+const windowsOnly = process.platform === 'win32' ? false : 'winget の導入先は Windows 専用のため省略';
+test('LOCALAPPDATAが削られた起動でも、ホームと作業フォルダーからwingetの導入先を求める', { skip: windowsOnly }, () => {
   const roots = wingetPackageRoots({ env: {}, home: 'C:\\Users\\a', root: 'C:\\Users\\b\\Drive\\work' });
   assert.deepEqual(roots, [packages('C:\\Users\\a\\AppData\\Local'), packages('C:\\Users\\b\\AppData\\Local')]);
   const set = wingetPackageRoots({ env: { LOCALAPPDATA: 'D:\\local', USERPROFILE: 'C:\\Users\\a' }, home: 'C:\\Users\\a', root: 'D:\\work' });

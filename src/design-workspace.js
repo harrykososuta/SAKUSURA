@@ -23,6 +23,19 @@ export function createDesignWorkspace({ getDraft, getCategory, getLayout, getSlo
   textSection.innerHTML = '<h2>選択した文字</h2><p id="design-text-empty">スライド上の文字をクリックすると、ここで編集できます。</p><label>編集する文章<select id="design-text-select" aria-label="編集する文章"></select></label><label>文字<textarea id="design-text-value" rows="5" maxlength="6000" disabled></textarea></label><p class="form-hint">入力すると見本に反映されます。「変更を保存」または「保存して追加」で保存します。<br>**重要語** で太字にできます。</p>';
   const settings = document.createElement('details'); settings.className = 'design-settings-group'; settings.open = true;
   const summary = document.createElement('summary'); summary.textContent = 'デザイン全体の設定'; settings.append(summary, $('theme-form'));
+  const shortcuts = document.createElement('div'); shortcuts.className = 'design-setting-shortcuts';
+  for (const [label, id] of [['配色', 'common-color-fields'], ['文字', 'design-font'], ['余白', 'spacing-fields']]) {
+    const button = document.createElement('button'); button.type = 'button'; button.textContent = label;
+    button.addEventListener('click', () => {
+      settings.open = true;
+      const target = $(id), section = target.closest('details.theme-form-section');
+      section.open = true;
+      section.scrollIntoView({ block: 'start' });
+      section.querySelector('summary').focus({ preventScroll: true });
+    });
+    shortcuts.append(button);
+  }
+  inspector.querySelector('.design-panel-heading').after(shortcuts);
   body.append(textSection, $('pdf-source-edit-section'), settings, $('preset-structure-editor'), $('ai-customize'));
   const canvas = document.createElement('div'); canvas.className = 'design-canvas-area';
   $('slide-preview-pane').before(canvas); canvas.append($('slide-preview-pane'), $('reference-preview-pane'), $('import-preview-empty'));

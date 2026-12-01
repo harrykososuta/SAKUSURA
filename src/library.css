@@ -359,3 +359,7 @@ dialog p { font-size: 15px; line-height: 1.9; }
   #report-section .search { flex-basis: 100%; }
   #report-viewer { width: calc(100% - 14px); height: calc(100dvh - 14px); }
 }
+
+/* ごみ箱：完全に削除 */
+#purge-submit { background: var(--ui-danger); border-color: var(--ui-danger); color: #fff; }
+#empty-trash { margin-left: 12px; font-size: 13px; }

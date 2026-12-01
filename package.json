@@ -1,6 +1,6 @@
 {
   "name": "html-slide-recording-harness",
-  "version": "1.3.1",
+  "version": "1.3.2",
   "private": true,
   "type": "module",
   "engines": {
@@ -22,11 +22,13 @@
     "test": "node tools/run-tests.mjs",
     "qa:browser": "node tools/browser-qa.mjs",
     "qa:motion": "node tools/motion-qa.mjs",
+    "qa:library-trash": "node tools/library-trash-qa.mjs",
     "qa:home": "node tools/home-qa.mjs",
     "qa:design": "node tools/design-qa.mjs",
     "qa:design-gallery": "node tools/design-gallery-qa.mjs",
     "qa:design-editor": "node tools/design-editor-qa.mjs",
     "qa:design-pdf": "node tools/design-pdf-qa.mjs",
+    "qa:pdf": "node tools/pdf-qa.mjs",
     "qa:design-customize": "node tools/design-customize-qa.mjs",
     "design:import": "node tools/design-import.mjs",
     "design:pdf": "node tools/design-pdf-native.mjs",

@@ -33,6 +33,11 @@ async function pdfPython(configured) {
   })().catch(error => { detectedPython = null; throw error; });
   return detectedPython;
 }
+// PDF変換（PyMuPDF）が使えるか。テストは未導入の環境で fail ではなく skip にするために使う。
+export async function pdfEngineAvailable(configured = process.env.PYTHON_PATH) {
+  try { await execute(await pdfPython(configured), ['-c', 'import fitz'], { windowsHide: true, timeout: 5000 }); return true; }
+  catch { return false; }
+}
 export function pdfSourceFor(id, manifest) {
   return { pdfId: id, pages: manifest.pages.map((page, index) => {
     const texts = [...page.texts].sort((a, b) => b.fontSize - a.fontSize);

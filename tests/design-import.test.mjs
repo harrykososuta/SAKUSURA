@@ -8,6 +8,9 @@ import { createDesignStore } from '../tools/lib/design-store.mjs';
 import { createDesignPdfStore } from '../tools/lib/design-pdf-store.mjs';
 import { createStudioServer } from '../tools/server.mjs';
 import { standardDesign } from '../src/design-theme.js';
+import { pdfEngineAvailable } from '../tools/lib/pdf-design-store.mjs';
+
+const pdfSkip = await pdfEngineAvailable() ? false : 'PDF変換用のPythonとPyMuPDFがないため省略（PYTHON_PATH を設定すると実行）';
 
 async function fixture() {
   const directory = await mkdtemp(join(tmpdir(), 'sakusura-design-import-test-'));
@@ -20,7 +23,7 @@ async function fixture() {
     assert.ok(resolve(directory).startsWith(resolve(tmpdir()) + sep)); await rm(directory, { recursive: true, force: true });
   } };
 }
-test('PDF・依頼書・編集用JSONを保存し、CLI完了で1回だけデザイン登録・再開できる', async () => {
+test('PDF・依頼書・編集用JSONを保存し、CLI完了で1回だけデザイン登録・再開できる', { skip: pdfSkip }, async () => {
   const f = await fixture();
   try {
     const task = await f.store.create({ referencePdfId: f.pdf.id, design: { ...standardDesign(), name: '参考プリセット' } });
@@ -41,7 +44,7 @@ test('PDF・依頼書・編集用JSONを保存し、CLI完了で1回だけデザ
     await assert.rejects(f.store.get('../outside'), { status: 400 });
   } finally { await f.close(); }
 });
-test('壊れた結果・範囲外・同名は登録せず、修正して再実行できる', async () => {
+test('壊れた結果・範囲外・同名は登録せず、修正して再実行できる', { skip: pdfSkip }, async () => {
   const f = await fixture();
   try {
     const task = await f.store.create({ referencePdfId: f.pdf.id, design: standardDesign() });
@@ -60,7 +63,7 @@ test('壊れた結果・範囲外・同名は登録せず、修正して再実�
     assert.equal((await readdir(f.directory)).filter(name => /^design-.*json$/.test(name)).length, 1);
   } finally { await f.close(); }
 });
-test('作業APIはローカル画面で作成し、完了状態を取得できる', async () => {
+test('作業APIはローカル画面で作成し、完了状態を取得できる', { skip: pdfSkip }, async () => {
   const f = await fixture();
   const server = await createStudioServer({ port: 0, designStore: f.designStore, pdfStore: f.pdfStore, designImportStore: f.store });
   const base = `http://127.0.0.1:${server.address().port}`;

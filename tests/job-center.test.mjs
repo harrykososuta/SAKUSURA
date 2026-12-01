@@ -29,3 +29,16 @@ test('/api/jobs は書き出し・音声生成を新しい順にまとめ、開�
     assert.equal(jobs[0].state, 'completed'); assert.ok(jobs[0].finishedAt >= jobs[0].startedAt); assert.equal(jobs[0].output, 'exports/demo_001.mp4');
   } finally { await new Promise(resolve => server.close(resolve)); }
 });
+
+test('動画の書き出しは中止でき、中止後は次の書き出しを始められる', async () => {
+  let started = 0;
+  const renderJobs = createRenderJobs({ precheck: async () => ({ count: 2 }), render: (name, { signal }) => { started++; return new Promise((resolve, reject) => signal.addEventListener('abort', () => reject(signal.reason))); } });
+  const job = await renderJobs.start('demo');
+  assert.throws(() => renderJobs.cancel('other', job.id), { status: 409 });
+  assert.equal(renderJobs.cancel('demo', job.id).step, '中止しています…');
+  await new Promise(resolve => setTimeout(resolve, 10));
+  assert.equal(renderJobs.get('demo', job.id).state, 'cancelled');
+  assert.equal(renderJobs.runningJob(), null);
+  assert.throws(() => renderJobs.cancel('demo', job.id), { status: 409 });
+  await renderJobs.start('demo'); assert.equal(started, 2);
+});

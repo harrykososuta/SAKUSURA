@@ -58,7 +58,12 @@ npm run harness -- --lecture lesson-01
 
 # 収録前の確認。音声不足・総尺不一致はエラー扱い
 npm run harness -- --lecture lesson-01 --production --browser
+
+# PDFも配る講義・動きを変えたときは段階を足す（--pdf: PDFのページ数とはみ出し / --motion: モーションQA）
+npm run harness -- --lecture lesson-01 --production --browser --pdf --motion
 ```
+
+Harness は段階ごとに制限時間があります（構文300秒・回帰テスト300秒・講義QA120秒・ブラウザ600秒・PDF300秒・モーション300秒）。超えた段階は FAIL として打ち切り、`reports/<slug>/harness.md` は段階が終わるたびに書き足されます（途中で止まっても、どの段階で何秒止まったかが残ります）。回帰テストは `npm test` と同じ `tools/run-tests.mjs` で実行し、pass / fail / skip 件数をレポートに記録します。ブラウザQAは最初に、読み込まれた講義の名前・タイトル・枚数・版（revision）がディスク上の lecture.json と一致するか確かめます。PDF検査の PDF は `reports/<slug>/pdf-qa.pdf` に書き、`exports/` の配布用PDFは上書きしません。
 
 ひな形は台本が空欄です。空欄がある状態でTTSを実行すると、APIを呼び出す前に停止します。まず台本を記入してください。
 
@@ -92,6 +97,8 @@ npm run render -- --lecture lesson-01 --silent
 ブラウザ検査は音声が揃っていれば実WAVを再生し、揃っていなければ無音リハーサルとして確認します。previewのPASSは収録準備完了を意味しません。`production` と音声準備数を確認してください。
 
 ## 人が確認するもの
+
+講義QAを実行すると、`harness.md` の「見出しを通して読む」に、現在のページ順で見出しが並びます。`--browser` の検査に成功した回は各行の「画面」からそのページのPNGを開けます。まず見出しを続けて読み、次に各画面で結論の根拠を指せるか確かめます。手順・循環・時系列のページ番号は途中の強調を再生で確認するため、比較・表・棒グラフのページ番号は比較条件や数値を照合するために表示します。これらは目視用で、自動検査の合否には含めません。ページ番号・見出し・レイアウトは `qa.json` の `outline` でも参照できます。
 
 音声の誤読・声の似方・自然さ・音質、図解の説明としての正しさ、発話とcueの意味の一致、書き出した動画（`exports/<slug>_番号.mp4`）またはOBSに保存された音声と画質は人が確認します。自動QAのPASSと分けて報告します。
 

@@ -245,3 +245,9 @@
 .design-motion-controls button { font:inherit; cursor:pointer; padding:8px 12px; border:1px solid var(--ui-line,#d8e2e8); border-radius:6px; background:var(--ui-surface,#fff); color:var(--ui-text-strong,#172f42); }
 .design-motion-controls input[type=range] { flex:1; min-width:100px; width:180px; accent-color:#078d88; }
 .design-motion-controls span { font-size:12px; font-variant-numeric:tabular-nums; min-width:96px; }
+.design-page .design-header { min-width:0; }
+@media (max-width:480px) {
+  .design-page .design-header { height:auto; min-height:56px; padding:6px 8px; gap:4px; flex-wrap:wrap; }
+  .design-page .design-header nav.app-nav { gap:1px; }
+  .design-page .design-header .brand-logo { width:64px; height:auto; }
+}

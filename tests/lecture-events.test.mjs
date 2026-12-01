@@ -8,11 +8,19 @@ test('lecture.json の変更通知は、このPCで開いた画面にだけ流�
   const server = await createStudioServer({ port: 0 });
   const base = `http://127.0.0.1:${server.address().port}`;
   try {
+    // 存在しない講義の購読は、無言で待たせず 404 を返す。
+    assert.equal((await fetch(`${base}/api/lecture/events?name=zz-missing-lecture`)).status, 404);
     const controller = new AbortController();
     const events = await fetch(`${base}/api/lecture/events?name=demo`, { signal: controller.signal });
+    assert.equal(events.status, 200, 'lectures/demo がないため変更通知を購読できません（npm test の見本講義の配置を確認）');
     assert.match(events.headers.get('content-type'), /text\/event-stream/);
     const reader = events.body.getReader(); let text = '';
-    while (!/event: change/.test(text)) text += new TextDecoder().decode((await reader.read()).value);
+    // 5秒で change が来なければ失敗させる（講義が無いときに無限待ちにしない）。
+    const deadline = setTimeout(() => controller.abort(), 5000);
+    try { while (!/event: change/.test(text)) { const { value, done } = await reader.read(); if (done) break; text += new TextDecoder().decode(value); } }
+    catch (error) { if (error.name !== 'AbortError') throw error; }
+    finally { clearTimeout(deadline); }
+    assert.match(text, /event: change/, '5秒以内に lecture.json の変更通知（event: change）が届きません。lectures/demo があるか確認してください');
     assert.match(text, /event: change\ndata: \{"revision":"[0-9a-f]{64}"\}/);
     controller.abort();
     // 別サイトの名前で届いた要求（DNSリバインディング）には返さない。

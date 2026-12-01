@@ -215,7 +215,7 @@ async function loadLecture(name) {
   errors('');
   try {
     const response = await fetch(`/api/lecture?name=${encodeURIComponent(name)}`, { cache: 'no-store' });
-    if (!response.ok) throw new Error('講義を読み込めません。lecture.jsonと起動ターミナルを確認してください。');
+    if (!response.ok) throw new Error(`講義「${name}」を読み込めません（${(await response.json().catch(() => ({}))).error || `HTTP ${response.status}`}）。lecture.jsonと起動ターミナルを確認してください。`);
     const result = await response.json();
     if (operation !== loadingLecture) return;
     payload = result;
@@ -471,8 +471,11 @@ function showExport() {
   // 音声がそろっていない（TTSのAPIキー未登録など）ときは、無音での書き出しを選べる。
   $('export-silent').hidden = audioComplete; $('export-silent').disabled = running;
   $('open-exports').hidden = job?.state !== 'completed';
+  const cancelling = running && job.step === '中止しています…';
+  $('cancel-export').hidden = !running; $('cancel-export').disabled = cancelling;
   $('export-status').textContent = !job ? ''
     : running ? `動画を書き出し中 ${Math.floor(job.completed / job.count * 100)}%（${job.step}）。画面を閉じても続きます`
+    : job.state === 'cancelled' ? '動画の書き出しを中止しました'
     : job.state === 'completed' ? `書き出し完了${job.silent ? '（無音）' : ''}：${job.output}（${formatTime(job.seconds)}）${job.warnings.length ? ' ※画像生成待ちの枠を含みます' : ''}`
     : '動画を書き出せませんでした';
   if (job?.state === 'failed') errors(`動画を書き出せませんでした：${job.error}`);
@@ -495,6 +498,14 @@ async function startExport(silent) {
 }
 $('export').addEventListener('click', () => startExport(false));
 $('export-silent').addEventListener('click', () => startExport(true));
+// 書き出しの中止：サーバーが ffmpeg・撮影を止め、作業中のファイルを片付ける。止まるまで状態を追い続ける。
+$('cancel-export').addEventListener('click', async () => {
+  const name = selectedLecture, id = exportJob?.id;
+  if (!id || !confirm('動画の書き出しを中止しますか？（途中までのファイルは残りません）')) return;
+  errors(''); $('cancel-export').disabled = true;
+  try { exportJob = await studioPost(`/api/render/cancel?name=${encodeURIComponent(name)}&id=${encodeURIComponent(id)}`); showExport(); clearTimeout(exportTimer); exportTimer = setTimeout(() => trackExport(name), 800); }
+  catch (error) { errors(error.message); showExport(); }
+});
 // サムネイル（1枚目）を動画と同じ見た目の 1920×1080 JPG で保存する。撮影はサーバー側の画面を出さないブラウザで行う。
 $('thumbnail').addEventListener('click', async () => {
   errors(''); $('thumbnail').disabled = true; $('thumbnail').textContent = 'サムネイルを作成中…';
@@ -594,8 +605,9 @@ window.addEventListener('focus', () => { void loadLectureOptions($('lecture-sele
 window.slideStudio = { get player() { return player; }, get payload() { return payload; }, loadLecture, recording, media, get frames() { return frames; }, set frames(value) { frames = value; } };
 try {
   const lectures = await loadLectureOptions($('lecture-select'));
-  // 指定がない・見つからないときは、最近更新した講義（一覧の先頭）を開く。
-  if (!lectures.some(item => item.name === selectedLecture)) selectedLecture = lectures[0]?.name || 'demo';
+  // 指定がないときだけ、最近更新した講義（一覧の先頭）を開く。URLで指定した講義は一覧に無くても別の講義へ差し替えず、
+  // そのまま読み込む（作った直後で一覧が古い場合も開ける。存在しなければエラーを出し、別の講義の内容で再生・検査しない）。
+  if (!selectedLecture) selectedLecture = lectures[0]?.name || 'demo';
   $('lecture-select').value = selectedLecture; lectureBrowser.sync();
   if (new URLSearchParams(location.search).get('record') === '1') recording(true);
   await loadLecture(selectedLecture);

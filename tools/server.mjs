@@ -384,11 +384,12 @@ export async function createStudioServer({ port = 4173, checkFfmpeg = false, tts
         setTimeout(() => exit(RESTART_EXIT_CODE), 150);
         return;
       }
-      if (request.method === 'POST' && ['/api/render/start', '/api/exports/open'].includes(url.pathname)) {
+      if (request.method === 'POST' && ['/api/render/start', '/api/render/cancel', '/api/exports/open'].includes(url.pathname)) {
         if (!fromStudio(request)) { json({ error: 'スタジオの再生画面から操作してください。' }, 403); return; }
         if (url.pathname === '/api/exports/open') { await mkdir(join(ROOT, 'exports'), { recursive: true }); openFolder(); json({ opened: true }); return; }
         try {
           const name = url.searchParams.get('name');
+          if (url.pathname === '/api/render/cancel') { lectureRoot(name); json(renderJobs.cancel(name, url.searchParams.get('id'))); return; }
           await assertActiveLecture(name);
           json(await renderJobs.start(name, { silent: url.searchParams.get('silent') === '1' }), 202);
         } catch (error) { json({ error: error.status ? error.message : '動画の書き出しを開始できません。講義名と lecture.json を確認してください。' }, error.status ?? 400); }
@@ -445,7 +446,11 @@ export async function createStudioServer({ port = 4173, checkFfmpeg = false, tts
       // lecture.json の変更通知（AIツールや別の画面での書き換えを編集画面へ反映する）。
       if (url.pathname === '/api/lecture/events') {
         if (!localRequest(request)) { json({ error: 'スタジオの画面から開いてください。' }, 403); return; }
-        const name = url.searchParams.get('name'); await assertActiveLecture(name); lectureWatch.subscribe(name, response);
+        const name = url.searchParams.get('name'); await assertActiveLecture(name);
+        // 講義が無いまま購読すると change が永遠に届かないため、ここで 404 を返す。保存中の置き換えは少し待って確かめ直す。
+        const exists = () => stat(join(lectureRoot(name), 'lecture.json')).then(() => true, () => false);
+        if (!await exists() && !await new Promise(done => setTimeout(done, 300)).then(exists)) { json({ error: `講義 ${name} の lecture.json が見つかりません。` }, 404); return; }
+        lectureWatch.subscribe(name, response);
         return;
       }
       if (url.pathname === '/api/tts/job') {
@@ -458,7 +463,9 @@ export async function createStudioServer({ port = 4173, checkFfmpeg = false, tts
         json((await libraryStore.snapshot()).lectures); return;
       }
       if (url.pathname === '/api/lecture') {
-        const name = url.searchParams.get('name') || 'demo';
+        // 講義名が無い要求に別の講義（demo）を返さない。取り違えたまま再生・検査が通るのを防ぐ。
+        const name = url.searchParams.get('name');
+        if (!name) { json({ error: '講義名（name）を指定してください。' }, 400); return; }
         await assertActiveLecture(name);
         const editable = await readEditableLecture(name);
         json({ ...editable, audio: await audioManifest(name, editable.lecture, config), images: await imageManifest(name, editable.lecture) }); return;

@@ -69,6 +69,11 @@ try {
   await input('#design-description', '白い背景と青緑の線。余白を整えた講義用デザイン。');
   await input('[data-color-path="colors.paper"][type=text]', '#ffffff');
   await input('#design-font', 'biz');
+  await click('.design-setting-shortcuts button');
+  await click('.design-palette-choices button');
+  await until(async () => (await previewState()).primary === '#176466', 'カテゴリ配色が見本に反映されません');
+  await input('#typography-fields div:has([data-path="typography.body"]) input[type=range]', '32');
+  await until(async () => (await previewState()).body === '32px', 'スライダーの本文サイズが見本に反映されません');
   for (const [path, value] of [['typography.heading', 44], ['typography.body', 30], ['typography.title', 80], ['typography.message', 84], ['spacing.left', 200]]) await input(`[data-path="${path}"]`, String(value));
   for (const [key, value] of [['primary', '#154e56'], ['accent', '#3aa6b9'], ['soft', '#c6e4e8'], ['marker', '#d9eef0']]) await input(`[data-color-path="categories.va.${key}"][type=text]`, value);
   await input('#preview-layout', 'flow', 'change');
@@ -94,6 +99,7 @@ try {
   await until(() => evaluate("document.querySelectorAll('.catalog-theme').length === 2"), '保存したデザインが一覧にありません');
   assert.equal(await evaluate("document.getElementById('design-count').textContent"), '2テーマ');
   await shot('gallery-two-designs.png');
+  assert.equal(await evaluate(`document.querySelector('[data-design="${id}"] .template-edit-link').getAttribute('href')`), `/design/edit?theme=${id}`);
   await click(`[data-theme-id="${id}"]`); await detailReady();
   await click('#edit-design'); await editorReady();
   await input('[data-path="typography.heading"]', '46'); await click('#save-design'); await detailReady();
