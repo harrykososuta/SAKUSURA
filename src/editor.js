@@ -11,10 +11,16 @@ import { initEditorHistory } from './editor-history.js';
 import { initEditorImages } from './editor-images.js';
 import { restoreLectureVersion } from './history-data.js';
 import { initEditorAnimation } from './editor-animation.js';
+import { initEditorReviews } from './editor-reviews.js';
+import { initFinishCheck } from './editor-finish-check.js';
+import { initSlideSources } from './editor-slide-sources.js';
+import { medicalFigurePresets, buildMedicalFigure } from './extension-stubs.js';
+import { initPublication } from './editor-publication.js';
 import { applyMotion } from './motion.js';
 import { documentCueTargets } from './document-layout.js';
 import { canvasLayerKeys, canvasLayerOrder, duplicateCanvasElements, moveCanvasLayers, withoutSlideElement } from './editor-elements.js';
-import { FORMAT_FIELDS, fieldsForElement, textElements, validFormatValue } from './formatting.js';
+import { FORMAT_FIELDS, fieldsForElement, formatOnlyText, textElements, validFormatValue } from './formatting.js';
+import { rangeFields, rangeTargets, rangeText, setTextRange, spansForText, updateTextRangeSources } from './text-ranges.js';
 
 const $ = id => document.getElementById(id);
 const stage = $('stage');
@@ -28,6 +34,7 @@ const starterName = launchParams.get('from') === 'home-start' ? launchParams.get
 let selectedKeys = new Set();
 const formatControls = [];
 let undoStack = [], redoStack = [], inputGroup = null, saving = false, loading = false, loadingId = 0, gesture = null, inline = null;
+let textSelection = null, keepRangeForToolbar = false, selectingTextWithPointer = false;
 let pendingLecture = null, time = 0;
 // スライド一覧の複数選択（Ctrl・Shift＋クリック）と、挿入・貼り付けしたスライドの元。
 // imports：新しいスライドID → { lecture: 元の講義, slide: 元のスライド }。保存時にサーバーが画像・音声を新しいIDへ写す。
@@ -55,7 +62,7 @@ const images = () => {
   }
   return result;
 };
-let imageEditor, animationEditor, silentMotion = null;
+let imageEditor, animationEditor, reviewEditor, finishCheckUI, silentMotion = null;
 let ttsPreparing = false, activeJob = null, approvedTts = null, jobTimer = null;
 const media = new Audio();
 media.preload = 'metadata';
@@ -64,16 +71,22 @@ const dirty = () => !!lecture && serialize() !== saved;
 const slide = () => lecture.slides[index];
 const UNTITLED_SLIDE = '無題のスライド';
 const shapeAt = key => slide().shapes?.find(s => `shape:${s.id}` === key);
+const selectableElements = '[data-element], [data-format-element]';
+const elementKey = element => element?.dataset.element ?? element?.dataset.formatElement ?? '';
+const fixedTextNames = { eyebrow: '見出し上の補足', brand: 'ブランド名', 'deck-number': '演題番号', center: '輪の図の中央' };
 function elementName(key) {
   if (key === 'title') return '見出し';
   if (key === 'note') return 'まとめの一文';
   if (key === 'image') return '画像';
+  if (Object.hasOwn(fixedTextNames, key)) return fixedTextNames[key];
+  if (key.startsWith('column:')) return `列の見出し ${Number(key.slice(7)) + 1}`;
+  if (key.startsWith('person:')) return key.endsWith('.name') ? '人物名' : '人物紹介';
   const shape = shapeAt(key);
   if (shape) return `追加 · ${shapeName(shape)}`;
   const blockIndex = slide().blocks.findIndex(block => `block:${block.id}` === key);
   return slide().layout === 'document' && slide().blocks[blockIndex]?.image ? '画像' : `本文 ${Math.max(0, blockIndex) + 1}`;
 }
-const selectedElement = () => [...stage.querySelectorAll('[data-element]')].find(el => el.dataset.element === selected);
+const selectedElement = () => [...stage.querySelectorAll(selectableElements)].find(el => elementKey(el) === selected);
 const currentBlock = () => slide().blocks.find(b => `block:${b.id}` === selected);
 const documentImageSelected = () => slide().layout === 'document' && !!currentBlock()?.image;
 // 追加した図形・文字は絶対座標（x・y・幅・高さ）を図形自身に持つ。それ以外は placement（標準配置からの移動量）。
@@ -86,12 +99,14 @@ function mutate(fn, group = null) {
   if (before === serialize()) return;
   if (!group || group !== inputGroup) history(before);
   inputGroup = group;
-  showError(); renderCanvas(); renderList(index); updateState();
+  showError(); renderCanvas(); updateTextRangeSources(stage, slide()); renderList(index); updateState();
 }
 function updateState(message) {
   const changed = dirty();
   $('save').disabled = !lecture || !changed || saving || loading || ttsPreparing || activeJob?.state === 'running';
   $('starter-preview').disabled = !lecture || saving || loading || ttsPreparing || activeJob?.state === 'running';
+  $('finish-check-open').disabled = !lecture || featureBusy();
+  finishCheckUI?.sync();
   $('undo').disabled = !undoStack.length || saving || loading;
   $('redo').disabled = !redoStack.length || saving || loading;
   syncElementDelete();
@@ -101,9 +116,10 @@ function updateState(message) {
   lectureBrowser.sync();
   $('tts-prepare').disabled = !lecture || loading || saving || ttsPreparing || activeJob?.state === 'running';
   $('tts-scope').disabled = $('tts-prepare').disabled;
-  $('slide-insert').disabled = !lecture || loading || saving;
+  $('slide-insert-from-lecture').disabled = $('slide-insert').disabled = !lecture || loading || saving;
   $('open-slide-overview').disabled = !lecture || loading || saving;
   $('slide-blank').disabled = !lecture || featureBusy();
+  $('figure-presets-open').disabled = !lecture || featureBusy();
   $('version-history') && ($('version-history').disabled = !lecture || loading || saving || ttsPreparing || activeJob?.state === 'running');
   imageEditor?.sync();
   document.title = `${changed ? '● ' : ''}${lecture?.title ?? 'スライド編集'} | SAKUSURA`;
@@ -114,7 +130,7 @@ const ZOOM_STEPS = [.25, .33, .5, .67, .75, .9, 1, 1.25, 1.5, 2];
 let zoom = null;
 function fitScale() {
   const area = $('canvas-area'), style = getComputedStyle(area);
-  const outer = element => { if (!element.offsetParent) return 0; const s = getComputedStyle(element); return element.offsetHeight + parseFloat(s.marginTop) + parseFloat(s.marginBottom); };
+  const outer = element => { if (!element?.offsetParent) return 0; const s = getComputedStyle(element); return element.offsetHeight + parseFloat(s.marginTop) + parseFloat(s.marginBottom); };
   const width = area.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight);
   const height = area.clientHeight - parseFloat(style.paddingTop) - parseFloat(style.paddingBottom) - outer(document.querySelector('.canvas-caption')) - outer(document.querySelector('.canvas-help')) - 4;
   return Math.max(.08, Math.min(width / 1920, height / 1080, 1));
@@ -127,6 +143,8 @@ function resize() {
   $('zoom-label').textContent = `${Math.round(scale * 100)}%`;
   $('fit').setAttribute('aria-pressed', String(zoom === null));
   updateSelectionBox();
+  positionTextRangeTools();
+  reviewEditor?.onResize();
 }
 function setZoom(value) { zoom = value === null ? null : Math.max(.1, Math.min(2, value)); resize(); }
 new ResizeObserver(resize).observe($('canvas-area'));
@@ -195,6 +213,18 @@ const sidePanel = resizablePanel({ separator: $('props-resizer'), panel: documen
   max: () => Math.min(720, workspace.clientWidth - document.querySelector('.slides-sidebar').getBoundingClientRect().width - 376) });
 window.addEventListener('resize', () => { slidesPanel.sync(); sidePanel.sync(); });
 
+const detailsPanel = $('details-panel'), detailsToggle = $('details-panel-toggle');
+function setDetailsPanel(open) {
+  if (detailsPanel.hidden === !open) return;
+  detailsPanel.hidden = $('props-resizer').hidden = !open;
+  detailsToggle.setAttribute('aria-expanded', String(open));
+  detailsToggle.title = open ? '編集パネルを閉じる' : '編集パネルを開く';
+  detailsToggle.setAttribute('aria-label', detailsToggle.title);
+  if (open) sidePanel.sync();
+  slidesPanel.sync();
+}
+detailsToggle.addEventListener('click', () => setDetailsPanel(detailsPanel.hidden));
+
 function resizeThumbnails() {
   for (const mini of document.querySelectorAll('.slide-mini')) {
     const surface = mini.shadowRoot?.getElementById('stage');
@@ -258,17 +288,54 @@ function renderList(onlyIndex) {
   });
   resizeThumbnails();
   $('slide-count').textContent = `${lecture.slides.length}枚`;
+  reviewEditor?.decorateSlideList();
+  finishCheckUI?.decorateSlideList();
 }
 function renderCanvas() {
   if (!lecture) return;
   renderSlide(stage, lecture, index, images());
   markTexts();
+  showTextRange();
   updateVisibility(); updateSelectionBox();
   $('slide-label').textContent = `スライド ${String(index + 1).padStart(2, '0')} / ${lecture.slides.length}`;
   $('layout-label').textContent = labels[slide().layout]; $('canvas-title').textContent = plainText(slide().title);
-  // 画像の読み込み後、実寸に合わせて選択枠も更新する。
-  for (const img of stage.querySelectorAll('img')) img.addEventListener('load', updateSelectionBox, { once: true });
+  // 画像の読み込み後、実寸に合わせて選択枠とはみ出しの表示も更新する。
+  for (const img of stage.querySelectorAll('img')) img.addEventListener('load', () => { updateSelectionBox(); markOverflow(); }, { once: true });
+  markOverflow();
 }
+// 編集中に、見出し・本文・追加した文字のはみ出しを赤枠で知らせる。基準は仕上げチェック（tools/lib/slide-layout-qa.mjs）のはみ出しと同じ。
+let overflowKeys = [];
+function markOverflow() {
+  if (!lecture) return;
+  for (const el of stage.querySelectorAll('[data-overflow]')) el.removeAttribute('data-overflow');
+  const area = stage.getBoundingClientRect(), footer = stage.querySelector('.slide-footer')?.getBoundingClientRect();
+  const unit = area.width / 1920, found = [];
+  const flag = el => { el.dataset.overflow = 'true'; const key = elementKey(el); if (key && !found.includes(key)) found.push(key); };
+  const scrolls = el => el.scrollWidth > el.clientWidth + 2 || el.scrollHeight > el.clientHeight + 2;
+  const blocks = [stage.querySelector('#slide-content h1'), ...stage.querySelectorAll('#slide-content [data-block]')].filter(el => el?.dataset.element);
+  for (const block of blocks) {
+    const el = block.matches('.layout-timeline .blocks > [data-block]') ? block.querySelector('.block-body') ?? block : block;
+    const r = el.getBoundingClientRect();
+    const out = slide().layout === 'document'
+      ? r.left < area.left - unit || r.top < area.top - unit || r.right > area.right + unit || r.bottom > area.bottom + unit || el.scrollWidth > el.clientWidth + 2
+      : r.left < area.left - unit || r.right > area.right + unit || (footer && r.bottom > footer.top - 10 * unit) || scrolls(el);
+    if (out) flag(block);
+  }
+  for (const el of stage.querySelectorAll('.shape-layer .shape-text')) if (scrolls(el)) flag(el);
+  overflowKeys = found;
+  const badge = $('overflow-badge');
+  badge.hidden = !found.length;
+  badge.textContent = `はみ出し ${found.length}か所`;
+}
+$('overflow-badge').addEventListener('click', () => {
+  if (!overflowKeys.length || featureBusy()) return;
+  // 押すたびに次のはみ出しを選ぶ。
+  const at = overflowKeys.indexOf(selected);
+  select(overflowKeys[(at + 1) % overflowKeys.length], true);
+});
+// 文字を直接編集している間も、打つたびにはみ出しを確かめる。
+stage.addEventListener('input', () => { if (inline) requestAnimationFrame(markOverflow); });
+document.fonts?.ready.then(() => markOverflow());
 // スライド上の文字に、直す先のデータ（data-edit）を付ける。ダブルクリックでその文字を直接編集できる。
 // slide.<項目> はこのスライド、lecture.<項目> は講義全体（全スライド共通）、block:/person:/shape:<id>.<項目> は各要素。末尾の数字は配列の何番目か。
 // 自動で入る文字（番号・左下の表題・カテゴリ名）は data-auto に、直し方の案内を付ける（AUTO_TEXTS の番号）。
@@ -277,7 +344,7 @@ const AUTO_TEXTS = [
   ['#slide-number', 'ページ番号は、スライドの順番から自動で振られます。'],
   ['.section-number', '見出しの通し番号は、本編のスライドの順番から自動で振られます。'],
   ['.block-index', '項目の番号（01, 02 …）は、項目の並び順から自動で振られます。'],
-  ['.category-tag', 'カテゴリ名は、講義全体の設定の「カテゴリ」で切り替えます。', { label: 'カテゴリを選ぶ', run: () => { $('lecture-settings').open = true; $('category-select').scrollIntoView({ block: 'center' }); $('category-select').focus(); } }]];
+  ['.category-tag', 'カテゴリ名は、講義全体の設定の「カテゴリ」で切り替えます。', { label: 'カテゴリを選ぶ', run: () => { setDetailsPanel(true); $('tab-edit').click(); $('lecture-settings').open = true; $('category-select').scrollIntoView({ block: 'center' }); $('category-select').focus(); } }]];
 function markTexts() {
   const mark = (node, path) => { if (node) node.dataset.edit = path; };
   mark(stage.querySelector('.heading-text'), 'slide.title'); mark($('eyebrow'), 'slide.eyebrow'); mark($('brand'), 'lecture.brand');
@@ -291,6 +358,7 @@ function markTexts() {
   }
   stage.querySelectorAll('.person').forEach((row, i) => { const id = slide().people[i].id; mark(row.querySelector('.person-name'), `person:${id}.name`); mark(row.querySelector('.block-text'), `person:${id}.text`); });
   for (const node of stage.querySelectorAll('.shape-text')) mark(node, `${node.dataset.element}.text`);
+  for (const [path, node] of rangeTargets(stage, slide())) mark(node, path);
   AUTO_TEXTS.forEach(([selector], i) => { for (const node of stage.querySelectorAll(selector)) node.dataset.auto = i; });
 }
 // 自動で入る文字の案内（吹き出し）。文字のすぐ上（上に余白がなければ下）に出し、外側のクリック・Esc・8秒で閉じる。
@@ -340,6 +408,8 @@ function select(key, focus = false) {
   selectElements(key ? [key] : [], focus);
 }
 function selectElements(keys, focus = false) {
+  textSelection = null;
+  showTextRange();
   const next = [...new Set(keys)];
   if (next.length !== selectedKeys.size || next.some(key => !selectedKeys.has(key))) $('properties-panel').scrollTop = 0;
   selectedKeys = new Set(next);
@@ -350,10 +420,10 @@ function selectElements(keys, focus = false) {
 }
 function elementRects(keys = selectedKeys) {
   const base = stage.getBoundingClientRect();
-  return [...stage.querySelectorAll('[data-element]')]
-    .filter(el => keys.has(el.dataset.element) && el.getClientRects().length)
+  return [...stage.querySelectorAll(selectableElements)]
+    .filter(el => keys.has(elementKey(el)) && el.getClientRects().length)
     .map(el => {
-      const rect = el.getBoundingClientRect(), key = el.dataset.element;
+      const rect = el.getBoundingClientRect(), key = elementKey(el);
       return { key, left: (rect.left - base.left) / scale, top: (rect.top - base.top) / scale,
         right: (rect.right - base.left) / scale, bottom: (rect.bottom - base.top) / scale };
     });
@@ -377,7 +447,7 @@ function updateSelectionBox() {
   });
   const multiple = selectedKeys.size > 1;
   box.classList.toggle('is-group', multiple);
-  $('resize-handle').hidden = multiple;
+  $('resize-handle').hidden = multiple || formatOnlyText(slide(), selected);
   place(box, enclosingRect(rects));
   if (multiple) {
     for (const rect of rects) {
@@ -399,6 +469,7 @@ function textField(label, value, key, owner) {
 $('image-replace').addEventListener('click', () => imageEditor.open());
 function renderProperties() {
   syncElementDelete();
+  slideSources.sync(slide());
   animationEditor?.sync();
   $('category-select').replaceChildren();
   // カテゴリは designs/category-presets.json の一覧。一覧から消したカテゴリも、講義に残っていればIDのまま表示する。
@@ -424,14 +495,19 @@ function renderProperties() {
   if (slide().note) options.push(['note', 'まとめの一文']);
   if (slide().image) options.push(['image', '画像']);
   for (const shape of slide().shapes ?? []) options.push([`shape:${shape.id}`, shapeName(shape)]);
+  for (const element of stage.querySelectorAll('[data-format-element][data-edit]')) {
+    if (element.getClientRects().length && element.textContent.trim()) options.push([elementKey(element), elementName(elementKey(element))]);
+  }
   $('element-select').replaceChildren(...options.map(([key, label]) => new Option(label, key)));
   $('element-select').disabled = options.length === 1;
   $('element-select').value = multiple ? '' : selected;
   $('element-actions').hidden = !canEditCanvasLayers();
-  $('multi-properties').hidden = !multiple;
+  const fixedText = formatOnlyText(slide(), selected);
+  $('multi-properties').hidden = !multiple || [...selectedKeys].some(key => formatOnlyText(slide(), key));
   for (const button of $('multi-properties').querySelectorAll('[data-group-align^="space-"]')) button.disabled = selectedKeys.size < 3;
-  $('properties-empty').hidden = !!selected; $('element-properties').hidden = !selected || multiple; $('text-fields').replaceChildren();
-  $('properties-empty').textContent = freeform && options.length === 1 ? '上の「文字」や「画像」から要素を追加できます。' : 'スライド上の文字や画像を選ぶと、ここで編集できます。';
+  $('properties-empty').hidden = !!selected && !fixedText; $('element-properties').hidden = !selected || multiple || fixedText; $('text-fields').replaceChildren();
+  $('properties-empty').textContent = fixedText ? '文字はダブルクリックで編集し、書式は上部で変更できます。'
+    : freeform && options.length === 1 ? '上の「文字」や「画像」から要素を追加できます。' : 'スライド上の文字や画像を選ぶと、ここで編集できます。';
   const selectedImage = !multiple && (selected === 'image' || documentImageSelected());
   $('image-replace').hidden = !selectedImage;
   const shape = multiple ? null : currentShape();
@@ -440,7 +516,7 @@ function renderProperties() {
   if (!shapeDimensions.hidden && dimensionFields.parentElement !== shapeDimensions) shapeDimensions.append(dimensionFields);
   if (shapeDimensions.hidden && dimensionFields.parentElement === shapeDimensions) $('position-fields').after(dimensionFields);
   syncFormattingPanel();
-  if (!selected || multiple) return;
+  if (!selected || multiple || fixedText) return;
   $('reset-position').hidden = !!shape;
   if (shape) renderShapeFields(shape);
   if (selected === 'title') textField('見出し', slide().title, 'title', slide);
@@ -501,6 +577,7 @@ function navigate(i, keepPicked = false) {
   closeElementMenu();
   stopSilentMotion();
   document.activeElement?.blur(); media.pause(); time = 0; index = i; selected = ''; selectedKeys.clear(); inputGroup = null; hideTip();
+  textSelection = null;
   $('properties-panel').scrollTop = 0;
   if (!keepPicked) { picked = new Set([slide().id]); anchor = slide().id; }
   $('narration-input').value = slide().ttsText ?? slide().narration; $('eyebrow-input').value = slide().eyebrow ?? '';
@@ -508,6 +585,7 @@ function navigate(i, keepPicked = false) {
   $('display-narration-details').hidden = slide().ttsText === undefined;
   $('planned-seconds').value = slide().plannedSeconds; $('gap-after').value = slide().gapAfter;
   refreshMedia(); renderList(); renderCanvas(); renderProperties(); updateState(); syncTemplateItem();
+  reviewEditor?.onSlideChange();
   $('slide-list').querySelector('[aria-current="true"]')?.scrollIntoView({ block: 'nearest' });
 }
 
@@ -531,7 +609,8 @@ async function load(nameToLoad, { keep = false, message } = {}) {
     $('lecture-select').value = name; if ($('nav-play-link')) $('nav-play-link').href = `/${lectureQuery}`;
     $('library-link').href = `/library${lectureQuery}`;
     navigate(position ? Math.min(position.index, lecture.slides.length - 1) : 0);
-    if (position?.selected && stage.querySelector(`[data-element="${CSS.escape(position.selected)}"]`)) select(position.selected);
+    if (position?.selected && [...stage.querySelectorAll(selectableElements)].some(el => elementKey(el) === position.selected)) select(position.selected);
+    void reviewEditor?.load(name);
     resize(); void resumeTts(name);
     if (!position) watchLecture();
   } catch (error) { showError(error.message); }
@@ -681,6 +760,7 @@ function geometryRange(key, elementKey = selected) {
 const clamp = (value, [min, max]) => Math.max(min, Math.min(max, Math.round(value)));
 const fitRange = (key, value, elementKey = selected) => clamp(value, geometryRange(key, elementKey));
 function setGeometry(key, value, elementKey = selected) {
+  if (formatOnlyText(slide(), elementKey)) return;
   const shape = shapeAt(elementKey);
   if (!shape) { setPlacement(key, value, elementKey); return; }
   shape[key] = value;
@@ -714,7 +794,7 @@ for (const button of document.querySelectorAll('[data-align]')) button.addEventL
 });
 const axisEdges = { x: ['left', 'right'], y: ['top', 'bottom'] };
 function movementItems() {
-  return elementRects().map(rect => ({ ...rect, position: { ...geometry(rect.key) } }));
+  return elementRects().filter(rect => !formatOnlyText(slide(), rect.key)).map(rect => ({ ...rect, position: { ...geometry(rect.key) } }));
 }
 function movementRange(items, axis, edges) {
   const [start, end] = axisEdges[axis];
@@ -783,11 +863,10 @@ for (const [id, key, min] of [['planned-seconds', 'plannedSeconds', .1], ['gap-a
 
 // 移動量は画面倍率を除いて保存。表示アニメーションのtransformとは独立させる。
 stage.addEventListener('pointerdown', event => {
-  if (event.button !== 0 || inline || !lecture || featureBusy()) return;
-  const element = event.target.closest('[data-element]');
+  if (event.button !== 0 || inline?.target.contains(event.target) || !lecture || featureBusy() || reviewEditor?.isActive()) return;
+  const key = elementKey(event.target.closest(selectableElements));
   document.activeElement?.blur();
-  if (!element) { select(''); return; }
-  const key = element.dataset.element;
+  if (!key) { select(''); return; }
   if (event.shiftKey || event.ctrlKey || event.metaKey) {
     event.preventDefault();
     const next = new Set(selectedKeys);
@@ -797,7 +876,7 @@ stage.addEventListener('pointerdown', event => {
   }
   if (!selectedKeys.has(key)) select(key, true);
   else $('stage-shell').focus({ preventScroll: true });
-  startGesture(event, false);
+  if (!formatOnlyText(slide(), key)) startGesture(event, false);
 });
 // 画像はブラウザ標準のドラッグ（画像を持ち出す動作）が始まると pointercancel で移動が取り消されるため、止める。
 stage.addEventListener('dragstart', event => event.preventDefault());
@@ -879,21 +958,137 @@ function finishGesture(cancel = false) {
   renderCanvas(); updateGeometryInputs(); updateState(); inputGroup = null;
 }
 document.addEventListener('pointerup', () => finishGesture()); document.addEventListener('pointercancel', () => finishGesture(true));
+
+function readTextRange() {
+  if (!inline?.rangeEligible) return null;
+  const selection = window.getSelection(), target = inline.target;
+  if (!selection?.rangeCount || selection.isCollapsed || !target.contains(selection.anchorNode) || !target.contains(selection.focusNode)) return null;
+  const range = selection.getRangeAt(0), flat = target.textContent, raw = target.innerText;
+  const prefix = document.createRange();
+  prefix.selectNodeContents(target);
+  prefix.setEnd(range.startContainer, range.startOffset);
+  const flatStart = prefix.toString().length;
+  prefix.setEnd(range.endContainer, range.endOffset);
+  const flatEnd = prefix.toString().length;
+  // Browser-created paragraphs contribute line breaks to innerText but not to Range.toString().
+  const rawOffset = (stop, afterBreak) => {
+    let i = 0, j = 0;
+    while (j < stop) {
+      if (i === raw.length) return null;
+      if (raw[i] === flat[j]) j++;
+      else if (raw[i] !== '\n') return null;
+      i++;
+    }
+    if (afterBreak) while (raw[i] === '\n' && flat[j] !== '\n') i++;
+    return i;
+  };
+  const rawStart = rawOffset(flatStart, true), rawEnd = rawOffset(flatEnd, false);
+  if (rawStart === null || rawEnd === null) return null;
+  const path = inline.path;
+  const offset = n => rangeText(path, raw.slice(0, n)).length;
+  const start = offset(rawStart), end = offset(rawEnd);
+  if (start >= end) return null;
+  const markedBold = rangeText(path, raw) !== raw && raw.slice(0, rawStart).split('**').length % 2 === 0
+    && !raw.slice(rawStart, rawEnd).includes('**');
+  const baseWeight = markedBold || parseInt(getComputedStyle(target).fontWeight, 10) >= 600 ? 'bold' : 'normal';
+  return { path, source: rangeText(path, raw), start, end, baseWeight };
+}
+function committedTextRange() {
+  if (!textSelection) return null;
+  const {path, source, start, end} = textSelection;
+  const target = stage.querySelector(`[data-edit="${CSS.escape(path)}"]`);
+  if (target?.textContent !== source) return null;
+  const walker = document.createTreeWalker(target, NodeFilter.SHOW_TEXT);
+  const range = document.createRange();
+  let offset = 0, started = false;
+  while (walker.nextNode()) {
+    const node = walker.currentNode, limit = offset + node.length;
+    if (!started && start < limit) { range.setStart(node, start - offset); started = true; }
+    if (started && end <= limit) {
+      range.setEnd(node, end - offset);
+      return range;
+    }
+    offset = limit;
+  }
+  return null;
+}
+function positionTextRangeTools(range) {
+  const tools = $('text-range-tools'), canvas = $('canvas-area'), shell = $('stage-shell');
+  if (!textSelection || selectingTextWithPointer || reviewEditor?.isActive()) { tools.hidden = true; return; }
+  const selection = window.getSelection();
+  range ??= inline ? (selection?.rangeCount ? selection.getRangeAt(0) : null) : committedTextRange();
+  const viewport = canvas.getBoundingClientRect(), frame = shell.getBoundingClientRect();
+  const left = Math.max(0, viewport.left), top = Math.max(0, viewport.top);
+  const right = Math.min(innerWidth, viewport.left + canvas.clientWidth);
+  const bottom = Math.min(innerHeight, viewport.top + canvas.clientHeight);
+  const rects = [...(range?.getClientRects() ?? [])].filter(rect => rect.width && rect.height &&
+    rect.right > left && rect.left < right && rect.bottom > top && rect.top < bottom);
+  if (!rects.length) { tools.hidden = true; return; }
+  const selectionTop = Math.min(...rects.map(rect => rect.top));
+  const selectionBottom = Math.max(...rects.map(rect => rect.bottom));
+  tools.hidden = false;
+  const gap = 8, width = tools.offsetWidth, height = tools.offsetHeight;
+  const above = selectionTop - height - gap, below = selectionBottom + gap;
+  if (width + gap * 2 > right - left || (above < top + gap && below + height > bottom - gap)) {
+    tools.hidden = true;
+    return;
+  }
+  const x = Math.max(left + gap, Math.min(rects[0].left, right - width - gap));
+  const y = above >= top + gap ? above : below;
+  tools.style.left = `${x - frame.left}px`;
+  tools.style.top = `${y - frame.top}px`;
+}
+function showTextRange() {
+  const range = inline ? null : committedTextRange();
+  CSS.highlights?.delete('editor-text-range');
+  if (range && CSS.highlights) CSS.highlights.set('editor-text-range', new Highlight(range));
+  positionTextRangeTools(range);
+}
+$('canvas-area').addEventListener('scroll', () => positionTextRangeTools(), { passive: true });
+window.addEventListener('resize', () => positionTextRangeTools());
+document.addEventListener('selectionchange', () => {
+  if (!inline || keepRangeForToolbar) return;
+  const next = readTextRange();
+  if (JSON.stringify(next) === JSON.stringify(textSelection)) return;
+  textSelection = next;
+  positionTextRangeTools();
+  syncFormattingPanel();
+});
+document.addEventListener('pointerdown', event => {
+  keepRangeForToolbar = !!event.target.closest('#format-ribbon, #text-range-tools');
+  selectingTextWithPointer = !keepRangeForToolbar && !!inline?.target.contains(event.target);
+  if (selectingTextWithPointer) positionTextRangeTools();
+  if (keepRangeForToolbar) {
+    textSelection = readTextRange() ?? textSelection;
+  } else if (textSelection && !inline?.target.contains(event.target)) {
+    textSelection = null;
+    showTextRange();
+    if (lecture) syncFormattingPanel();
+  }
+}, true);
+for (const eventName of ['pointerup', 'pointercancel']) {
+  document.addEventListener(eventName, () => {
+    if (!selectingTextWithPointer) return;
+    selectingTextWithPointer = false;
+    positionTextRangeTools();
+  });
+}
 // ダブルクリックでは元の **強調** 記法を含む文章を直接編集する。見出し・本文に加え、ヘッダー・演題番号・表の見出し・人物紹介なども対象。
 stage.addEventListener('dblclick', event => {
-  if (inline || loading || !lecture) return;
+  if (inline || loading || !lecture || reviewEditor?.isActive()) return;
   const auto = event.target.closest('[data-auto]');
   if (auto && !event.target.closest('[data-edit]')) { finishGesture(); showTip(auto, AUTO_TEXTS[auto.dataset.auto]); return; }
   const text = event.target.closest('[data-edit]'); if (!text) return;
-  const path = text.dataset.edit, element = text.closest('[data-element]');
-  finishGesture(); select(element?.dataset.element ?? '');
+  const path = text.dataset.edit;
+  finishGesture(); select(elementKey(text.closest(selectableElements)));
   // 選び直しで描き直されることがあるため、新しいDOMから同じ文字を取り直す。
   const target = stage.querySelector(`[data-edit="${CSS.escape(path)}"]`), edit = editTarget(path);
   if (!target || !edit) return;
   const { owner, key, field } = edit, single = SINGLE_LINE.has(field);
   const original = String(owner[key] ?? (field === 'brand' ? 'SAKUSURA' : ''));
+  const rangeEligible = rangeTargets(stage, slide()).get(path) === target && target.textContent === rangeText(path, original);
   target.textContent = original; target.contentEditable = 'plaintext-only';
-  inline = { target, cancel: false }; updateSelectionBox(); target.focus();
+  inline = { target, path, rangeEligible, cancel: false }; keepRangeForToolbar = false; updateSelectionBox(); target.focus();
   const range = document.createRange(); range.selectNodeContents(target); const selection = window.getSelection(); selection.removeAllRanges(); selection.addRange(range);
   // 1行の項目はEnter、複数行の項目はCtrl+Enterで確定する（日本語入力の変換中は除く）。
   const confirm = key => { if (key.key === 'Enter' && !key.isComposing && (single || key.ctrlKey || key.metaKey)) { key.preventDefault(); target.blur(); } };
@@ -902,6 +1097,7 @@ stage.addEventListener('dblclick', event => {
     // ヘッダーの文字（ブランド名・補足文）は描き直しで作り直されないため、編集状態を外しておく。
     target.removeEventListener('keydown', confirm); target.removeAttribute('contenteditable');
     const state = inline; if (!state) return;
+    if (state.cancel) textSelection = null;
     const typed = target.innerText.replace(/\r\n/g, '\n'); inline = null;
     let value;
     try { value = state.cancel ? original : parseText(field, typed); } catch (error) { renderCanvas(); showError(error.message); renderProperties(); updateState(); return; }
@@ -997,13 +1193,14 @@ function addShape(kind) {
 }
 function syncElementDelete() {
   const button = $('element-delete');
-  const supported = selectedKeys.size && !selectedKeys.has('title');
+  const supported = selectedKeys.size && !selectedKeys.has('title') && ![...selectedKeys].some(key => formatOnlyText(slide(), key));
   button.disabled = !lecture || !supported || loading || saving || !!inline || !!gesture || ttsPreparing || activeJob?.state === 'running';
   button.title = selectedKeys.has('title') ? '見出しはスライドの識別に必要です。文字を編集できます。' : '選択した本文・画像・図形を削除（Delete / Backspace）';
 }
 function removeSelectedElement() {
   if (!lecture || !selected || loading || saving || inline || gesture || ttsPreparing || activeJob?.state === 'running') return;
   if (selectedKeys.has('title')) { showError('見出しはスライドの識別に必要です。文字を編集できます。'); return; }
+  if ([...selectedKeys].some(key => formatOnlyText(slide(), key))) return;
   try {
     let replacement = slide();
     for (const key of selectedKeys) replacement = withoutSlideElement(replacement, key) ?? replacement;
@@ -1161,6 +1358,32 @@ const liveTextFormats = {
   textAlign: css => ({ start: 'left', end: 'right' })[css?.textAlign] ?? css?.textAlign,
 };
 let formatSelection = '';
+function selectedTextStyle(field, fallback) {
+  const { path, source, start, end } = textSelection;
+  const values = new Set();
+  let cursor = start;
+  for (const span of spansForText(slide().textRanges?.[path], source)) {
+    if (span.end <= start || span.start >= end) continue;
+    if (span.start > cursor) values.add(fallback);
+    values.add(span[field] ?? fallback);
+    cursor = Math.min(end, span.end);
+  }
+  if (cursor < end) values.add(fallback);
+  return values.size === 1 ? [...values][0] : undefined;
+}
+function applySelectedTextStyle(fields) {
+  const range = textSelection;
+  inline?.target.blur();
+  const node = range && stage.querySelector(`[data-edit="${CSS.escape(range.path)}"]`);
+  if (node?.textContent !== range?.source) {
+    textSelection = null;
+    syncFormattingPanel();
+    return;
+  }
+  mutate(() => setTextRange(slide(), range, fields));
+  showTextRange();
+  syncFormattingPanel();
+}
 function positionFormatPopover(panel, trigger, maxWidth) {
   const anchor = trigger.getBoundingClientRect();
   const width = Math.min(maxWidth, innerWidth - 24);
@@ -1178,8 +1401,11 @@ window.addEventListener('resize', () => {
 });
 
 function syncFormattingPanel() {
-  const allowed = commonFormatFields();
-  const elements = new Map([...stage.querySelectorAll('[data-element]')].map(el => [el.dataset.element, el]));
+  const allowed = textSelection ? rangeFields : commonFormatFields();
+  $('format-ribbon').classList.toggle('is-text-range', !!textSelection);
+  const scopeLabel = textSelection ? '文字範囲' : '書式';
+  if ($('format-scope').textContent !== scopeLabel) $('format-scope').textContent = scopeLabel;
+  const elements = new Map([...stage.querySelectorAll(selectableElements)].map(el => [elementKey(el), el]));
   const selection = [...selectedKeys].map(key => {
     const el = elements.get(key), node = el && textElements(el)[0];
     return {
@@ -1194,13 +1420,20 @@ function syncFormattingPanel() {
     for (const palette of document.querySelectorAll('.shape-color-palette:popover-open')) palette.hidePopover();
   }
   formatSelection = signature;
-  formatDetailsToggle.disabled = !allowed.length;
+  formatDetailsToggle.disabled = !!textSelection || !allowed.length;
   $('format-shape-group').hidden = !allowed.includes('stroke');
   $('shape-fields').hidden = selection.length !== 1 || !selection[0].shape;
-  $('format-reset').disabled = !selection.some(({ format, shape }) => format || shape?.angle !== undefined);
+  $('format-reset').disabled = textSelection
+    ? !spansForText(slide().textRanges?.[textSelection.path], textSelection.source).some(span => span.start < textSelection.end && span.end > textSelection.start)
+    : !selection.some(({ format, shape }) => format || shape?.angle !== undefined);
   for (const button of formatButtons) {
     const { formatField: field, formatValue: value } = button.dataset;
     button.disabled = !allowed.includes(field);
+    if (textSelection) {
+      const weight = selectedTextStyle('fontWeight', textSelection.baseWeight);
+      button.setAttribute('aria-pressed', button.disabled ? 'false' : weight === undefined ? 'mixed' : String(weight === value));
+      continue;
+    }
     const active = selection.map(({ format, textCss }) =>
       (format?.[field] ?? liveTextFormats[field](textCss)) === value);
     button.setAttribute('aria-pressed', button.disabled ? 'false' : active.every(Boolean) ? 'true' : active.some(Boolean) ? 'mixed' : 'false');
@@ -1227,27 +1460,41 @@ function syncFormattingPanel() {
     if (picker) {
       const colors = selection.map(({ textCss, elementCss }) => field === 'color' ? textCss?.color
         : field === 'stroke' ? elementCss?.getPropertyValue('--shape').trim() : elementCss?.backgroundColor);
-      const sameColor = colors.every(color => color === colors[0]);
-      picker.value = colorPickerValue(colors.at(-1) ?? '', field === 'fill' ? '#ffffff' : '#333333');
-      colorTool.style.setProperty('--format-swatch', enabled && sameColor ? colors[0] ?? 'transparent' : 'transparent');
+      const color = textSelection && field === 'color' ? selectedTextStyle('color', colorPickerValue(colors[0] ?? '', '#333333')) : colors.at(-1);
+      const sameColor = textSelection && field === 'color' ? color !== undefined : colors.every(color => color === colors[0]);
+      picker.value = colorPickerValue(color ?? '', field === 'fill' ? '#ffffff' : '#333333');
+      colorTool.style.setProperty('--format-swatch', enabled && sameColor ? color ?? 'transparent' : 'transparent');
       colorTool.title = enabled && !sameColor ? `${spec.label}（混在）` : spec.label;
     }
   }
+  const bold = $('format-fields').querySelector('.format-bold');
+  const picker = $('format-color-picker'), miniColor = $('text-range-color');
+  $('text-range-bold').setAttribute('aria-pressed', bold.getAttribute('aria-pressed'));
+  miniColor.value = picker.value;
+  miniColor.parentElement.style.setProperty('--format-swatch', picker.parentElement.style.getPropertyValue('--format-swatch'));
 }
 function changeFormatting(field, raw) {
-  if (!lecture || featureBusy() || !commonFormatFields().includes(field)) return;
+  if (!lecture || featureBusy() || !(textSelection ? rangeFields : commonFormatFields()).includes(field)) return;
   const spec = FORMAT_FIELDS[field], trimmed = raw.trim();
   const value = trimmed === '' ? undefined : spec.range ? Number(trimmed) : trimmed;
   if (value !== undefined && !validFormatValue(field, value)) {
     showError(spec.range ? `${spec.label}は${spec.range[0]}〜${spec.range[1]}で指定してください。` : `${spec.label}は #123ABC の形式で指定してください。`);
     syncFormattingPanel(); return;
   }
+  if (textSelection) { applySelectedTextStyle({ [field]: value }); return; }
+  inline?.target.blur();
   mutate(() => { for (const key of selectedKeys) setFormat(key, field, value); });
   syncFormattingPanel();
 }
 for (const button of formatButtons) button.addEventListener('click', () => {
   const { formatField: field, formatValue: value, formatOff: off } = button.dataset;
   changeFormatting(field, off && button.getAttribute('aria-pressed') === 'true' ? off : value);
+});
+$('text-range-bold').addEventListener('click', () => {
+  if (textSelection) $('format-fields').querySelector('.format-bold').click();
+});
+$('text-range-color').addEventListener('change', event => {
+  if (textSelection) changeFormatting('color', event.target.value);
 });
 const ribbonGroups = { fontFamily: 'format-font-group', fontSize: 'format-font-group', strokeWidth: 'format-shape-group', strokeStyle: 'format-shape-group' };
 const standardShapeColors = [
@@ -1327,8 +1574,8 @@ for (const [field, spec] of Object.entries(FORMAT_FIELDS)) {
     picker.setAttribute('aria-label', `${spec.label}を選ぶ`);
     if (field === 'color') {
       picker.addEventListener('change', () => changeFormatting(field, picker.value));
-      colorTool = document.createElement('label'); colorTool.className = 'format-color-tool';
-      colorTool.innerHTML = '<svg class="tool-icon" viewBox="0 0 20 20" aria-hidden="true"><path d="m3 16 7-13 7 13M6 11h8"/></svg><span class="format-swatch" aria-hidden="true"></span>';
+      colorTool = document.createElement('label'); colorTool.className = 'format-color-tool font-color-tool';
+      colorTool.innerHTML = '<svg class="tool-icon" viewBox="0 0 20 20" aria-hidden="true"><path d="m3 16 7-13 7 13M6 11h8"/></svg><span class="format-swatch" aria-hidden="true"></span><span class="font-color-name">文字色</span>';
       colorTool.append(picker); $('format-font-group').append(colorTool);
     } else colorTool = addShapeColorControl(field, spec.label, input, picker);
   }
@@ -1337,6 +1584,8 @@ for (const [field, spec] of Object.entries(FORMAT_FIELDS)) {
 }
 $('format-reset').addEventListener('click', () => {
   if (!lecture || featureBusy()) return;
+  if (textSelection) { applySelectedTextStyle({ color: undefined, fontWeight: undefined }); return; }
+  inline?.target.blur();
   mutate(() => {
     for (const key of selectedKeys) {
       if (slide().formatting) delete slide().formatting[key];
@@ -1401,7 +1650,10 @@ function insertBlank(at = pickedIndices().at(-1) + 1) {
   };
   if (restructure(() => lecture.slides.splice(at, 0, blank), at)) updateState('白紙のスライドを追加しました');
 }
-$('slide-blank').addEventListener('click', () => insertBlank());
+$('slide-blank').addEventListener('click', () => {
+  $('slide-insert-choices').hidePopover();
+  insertBlank();
+});
 function insertItems(items, at) {
   if (!items.length) return;
   const used = new Set([...lecture.slides, ...payload.lecture.slides].map(s => s.id)), added = [];
@@ -1411,7 +1663,40 @@ function insertItems(items, at) {
     if (item.origin) imports.set(id, item.origin);
     for (const [key, entry] of Object.entries(item.images)) importImages[key.replace(/^[^:]+/, id)] = entry;
   }
-  if (restructure(() => { lecture.slides.splice(at, 0, ...added); }, at, added.map(s => s.id))) updateState(`${added.length}枚を挿入しました。保存すると画像・音声もコピーします`);
+  if (restructure(() => { lecture.slides.splice(at, 0, ...added); }, at, added.map(s => s.id))) {
+    updateState(`${added.length}枚を挿入しました${items.some(item => item.origin) ? '。保存すると画像・音声もコピーします' : ''}`);
+  }
+}
+
+const figurePresets = medicalFigurePresets() ?? [];
+if (figurePresets.length) {
+  const dialog = $('figure-presets-dialog'), kind = $('figure-presets-kind'), fields = $('figure-measure-settings');
+  for (const [value, label] of figurePresets) kind.add(new Option(label, value));
+  const sync = () => {
+    $('figure-presets-note').textContent = figurePresets.find(([value]) => value === kind.value)?.[2] ?? '';
+    fields.disabled = fields.hidden = kind.value !== 'measure';
+  };
+  sync();
+  $('figure-presets-open').hidden = false;
+  $('figure-presets-open').addEventListener('click', () => {
+    if (featureBusy()) return;
+    $('slide-insert-choices').hidePopover();
+    dialog.showModal();
+  });
+  $('figure-presets-close').addEventListener('click', () => dialog.close());
+  kind.addEventListener('change', sync);
+  $('figure-presets-form').addEventListener('submit', event => {
+    event.preventDefault();
+    if (!lecture || featureBusy()) return;
+    const page = buildMedicalFigure(kind.value, {
+      measure: $('figure-measure-kind').value,
+      durationMs: $('figure-measure-width').valueAsNumber,
+      amplitudeMV: $('figure-measure-amplitude').valueAsNumber,
+    });
+    if (!page) return;
+    dialog.close();
+    insertItems([{ slide: page, images: {} }], pickedIndices().at(-1) + 1);
+  });
 }
 function copySlides() {
   clipboard = { from: name, items: pickedIndices().map(currentSnapshot) };
@@ -1618,7 +1903,10 @@ function confirmInsert() {
   $('insert-dialog').close();
   insertItems(items, at);
 }
-$('slide-insert').addEventListener('click', () => openInsert(pickedIndices().at(-1) + 1));
+$('slide-insert-from-lecture').addEventListener('click', () => {
+  $('slide-insert-choices').hidePopover();
+  void openInsert(pickedIndices().at(-1) + 1);
+});
 $('insert-source').addEventListener('change', event => loadInsertSource(event.target.value));
 for (const id of ['insert-design-destination', 'insert-design-source']) $(id).addEventListener('change', refreshInsertPreview);
 $('insert-pages').addEventListener('input', event => {
@@ -1652,6 +1940,7 @@ new ResizeObserver(resizeThumbnails).observe($('insert-grid'));
 document.addEventListener('keydown', event => {
   if (!lecture || event.defaultPrevented || event.isComposing) return;
   if (document.querySelector('dialog[open]')) return;
+  if ($('slide-insert-choices').matches(':popover-open')) return;
   const typing = event.target.matches('input,textarea,select') || event.target.isContentEditable;
   if ((event.ctrlKey || event.metaKey) && event.code === 'KeyS') { event.preventDefault(); void save(); return; }
   const palette = document.querySelector('.shape-color-palette:popover-open');
@@ -1891,8 +2180,46 @@ initEditorHistory({
   },
 });
 
+reviewEditor = initEditorReviews({
+  current: () => ({ lecture, name, index, dirty: dirty(), busy: featureBusy() }),
+  navigateToSlide: i => navigate(i),
+  openDetailsPanel: () => setDetailsPanel(true),
+  saveLectureIfDirty: () => save(),
+  showStatus: text => {
+    updateState(text);
+    if (text) setTimeout(() => { if (!saving && !loading) updateState(); }, 6000);
+  },
+  showError: text => showError(text),
+});
+
+finishCheckUI = initFinishCheck({
+  current: () => ({ lecture, name, revision, dirty: dirty(), busy: featureBusy(), hasAudio: lecture?.slides.every(slideAudioReady) }),
+  save,
+  saveError: () => $('editor-error').textContent,
+  // 指摘の要素がキャンバスにあれば選択して、書式バー・詳細パネルですぐ直せるようにする。
+  navigate: (i, key) => {
+    navigate(i);
+    if (key && [...stage.querySelectorAll(selectableElements)].some(el => elementKey(el) === key)) {
+      select(key, true);
+      selectedElement()?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+    } else focusList();
+  },
+});
+const slideSources = initSlideSources({
+  current: () => ({ slide: lecture ? slide() : null, name, index, busy: featureBusy() }),
+  commit: sources => {
+    mutate(() => { if (sources.length) slide().sources = sources; else delete slide().sources; });
+    slideSources.sync(slide());
+  },
+});
+const publication = initPublication({
+  current: () => ({ name, dirty: dirty(), busy: featureBusy() }),
+  save,
+  saveError: () => $('editor-error').textContent,
+});
+
 // ブラウザQA用。生成APIや秘密情報は扱わない。
-window.slideEditor = { get lecture() { return lecture; }, get selected() { return selected; }, get dirty() { return dirty(); }, get index() { return index; }, navigate, select, save };
+window.slideEditor = { get lecture() { return lecture; }, get selected() { return selected; }, get dirty() { return dirty(); }, get index() { return index; }, get reviews() { return reviewEditor?.state; }, navigate, select, save };
 try {
   await loadCategories();
   const list = await loadLectureOptions($('lecture-select'));
@@ -1900,4 +2227,10 @@ try {
   const first = list.find(item => item.name === requested)?.name ?? list[0]?.name;
   if (!first) throw new Error('編集できる講義がありません。');
   await load(first);
+  const url = new URL(location.href);
+  if (url.searchParams.get('publication') === '1') {
+    url.searchParams.delete('publication');
+    historyReplace(url);
+    publication.open();
+  }
 } catch (error) { showError(error.message); }

@@ -8,6 +8,7 @@ import { validateSss61 } from './extension-stubs.js';
 import { validatePlacement } from './placement.js';
 import { canvasLayerKeys } from './editor-elements.js';
 import { validateFormatting } from './formatting.js';
+import { validateTextRanges } from './text-ranges.js';
 import { validateShapes } from './shapes.js';
 import { ICONS, ICON_LAYOUTS } from './icons.js';
 import { validCrop } from './image-data.js';
@@ -62,6 +63,7 @@ import { validatePacemakerMotion } from './extension-stubs.js';
 import { validateCapno } from './extension-stubs.js';
 import { validateSpiro } from './extension-stubs.js';
 import { validateVent } from './extension-stubs.js';
+import { validateSlideSources } from './slide-sources.js';
 import { validatePsili } from './extension-stubs.js';
 import { validatePvloop } from './extension-stubs.js';
 import { validateP01 } from './extension-stubs.js';
@@ -307,6 +309,7 @@ export function validateLecture(lecture) {
     if (!/^[a-zA-Z0-9][a-zA-Z0-9_-]*$/.test(slide.id ?? '')) errors.push(`${label}: id は英数字・_・-で指定`);
     if (ids.has(slide.id)) errors.push(`${label}: id が重複`);
     ids.add(slide.id);
+    errors.push(...validateSlideSources(slide.sources).map(error => `${label}: ${error}`));
     if (slide.appearance !== undefined) {
       const appearance = slide.appearance;
       if (!appearance || typeof appearance !== 'object' || Array.isArray(appearance) || Object.keys(appearance).some(key => !['css', 'category', 'motion'].includes(key))) errors.push(`${label}: appearance は { css, category, motion } です`);
@@ -320,6 +323,7 @@ export function validateLecture(lecture) {
     errors.push(...validateShapes(slide).map(error => `${label}: ${error}`));
     errors.push(...validateDocument(slide).map(error => `${label}: ${error}`));
     errors.push(...validateFormatting(slide).map(error => `${label}: ${error}`));
+    errors.push(...validateTextRanges(slide).map(error => `${label}: ${error}`));
     if (slide.elementOrder !== undefined) {
       const allowed = new Set(canvasLayerKeys(slide));
       if (!Array.isArray(slide.elementOrder) || new Set(slide.elementOrder).size !== slide.elementOrder.length || slide.elementOrder.some(key => !allowed.has(key))) {

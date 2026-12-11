@@ -14,6 +14,7 @@ function printSummary(summary) {
   console.log(`  種類：${summary.kind === 'lecture' ? '講義' : 'デザインテンプレート'}　題名：${summary.title}`);
   console.log(`  共有ID：${summary.id}　版：v${summary.revision}　送り主：${summary.author}${summary.originId ? `　元ID：${summary.originId}` : ''}　作成：${summary.exportedAt ?? '不明'}`);
   if (summary.lecture) console.log(`  講義名：${summary.lecture.slug}（${summary.lecture.type === 'html' ? 'HTMLスライド' : '講義'}）　カテゴリ：${summary.lecture.category ?? '未設定'}　音声：${summary.lecture.audio ? 'あり' : 'なし'}`);
+  if (summary.reviews?.hasAny) console.log(`  スライド添削：未解決コメント ${summary.reviews.openPins}件・解決済み ${summary.reviews.resolvedPins}件・赤ペン ${summary.reviews.strokes}本`);
   for (const design of summary.designs) console.log(`  デザイン：${design.name}（${STATE[design.state]}）`);
   if (summary.existing) console.log(`  手元に同じ講義があります：${summary.existing.slug}（v${summary.existing.revision}）`);
   for (const warning of summary.warnings) console.log(`  ⚠ ${warning}`);

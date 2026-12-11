@@ -137,6 +137,7 @@ export function createLibraryStore({ directory = join(ROOT, 'library'), getLectu
   }
   const path = join(directory, 'index.json');
   let queue = Promise.resolve();
+  let lastMoveUndo = null;
   async function read() {
     let raw;
     try { raw = await readFile(path); }
@@ -158,6 +159,7 @@ export function createLibraryStore({ directory = join(ROOT, 'library'), getLectu
       const current = await read();
       if (!body || body.revision !== current.revision) error(409, '別の画面で分類が変更されています。一覧を更新してから、もう一度操作してください。');
       const data = structuredClone(current.data); let createdId = null, moved = [], recategorized = [], purged = [];
+      let undoableMove = false;
       const activeLectures = async () => { const deleted=hiddenNames(data);return (await getLectures()).filter(item=>!deleted.has(item.name)); };
       if (body.op === 'create' || body.op === 'rename') {
         const name = normalizedName(body.name);
@@ -190,6 +192,7 @@ export function createLibraryStore({ directory = join(ROOT, 'library'), getLectu
         for(const id of roots)data.folders.find(item=>item.id===id).parentId=target?.id??null;
         for(const name of chosen.names){if(target)data.assignments[name]=target.id;else delete data.assignments[name];}
         moved = chosen.names;
+        undoableMove = !lectures.some(item => moved.includes(item.name) && item.share?.inbox);
       } else if (body.op === 'trash') {
         const lectures=await activeLectures(), chosen=selection(body,data,lectures);
         const folderIds=new Set(data.folders.filter(item=>chosen.ids.some(id=>belongsTo(data,item.id,id))).map(item=>item.id));
@@ -250,12 +253,22 @@ export function createLibraryStore({ directory = join(ROOT, 'library'), getLectu
           if (target) data.assignments[name] = target.id; else delete data.assignments[name];
         }
         moved = body.lectures;
+        undoableMove = !recategorized.length && !lectures.some(item => moved.includes(item.name) && item.share?.inbox);
+      } else if (body.op === 'undo-move') {
+        if (!lastMoveUndo || body.token !== lastMoveUndo.token || current.revision !== lastMoveUndo.revision) {
+          error(409, '分類が更新されているため、この移動は元に戻せません。');
+        }
+        data.folders = lastMoveUndo.folders;
+        data.assignments = lastMoveUndo.assignments;
       } else error(400, '操作内容を確認してください。');
       try { checkIndex(data); } catch (err) { if (err.status) throw err; error(422, 'フォルダーは8階層まで作成できます。作成先を確認してください。'); }
       const serialized = JSON.stringify(data, null, 2) + '\n';
       for (const [name, category] of recategorized) await setCategory(name, category);
       for (const name of moved) await leaveInbox(name);
-      if (current.raw?.toString('utf8') === serialized) return { ...await snapshot(), createdId };
+      if (current.raw?.toString('utf8') === serialized) {
+        lastMoveUndo = null;
+        return { ...await snapshot(), createdId };
+      }
       await mkdir(directory, { recursive: true });
       if (current.raw) {
         await mkdir(join(directory, 'backups'), { recursive: true });
@@ -270,8 +283,15 @@ export function createLibraryStore({ directory = join(ROOT, 'library'), getLectu
       // 記録を保存できてから、講義のファイルを消す（消せなかったものは一覧に戻るので、失った記録だけが残ることはない）。
       const failed = [];
       for (const name of purged) await removeLecture(name).catch(() => failed.push(name));
+      lastMoveUndo = null;
       if (failed.length) error(500, `一部の講義ファイルを削除できませんでした（${failed.join(', ')}）。ほかのアプリで開いていないか確認してください。`);
-      return { ...await snapshot(), createdId };
+      if (undoableMove) {
+        lastMoveUndo = {
+          token: randomUUID(), revision: revisionOf(serialized),
+          folders: current.data.folders, assignments: current.data.assignments,
+        };
+      }
+      return { ...await snapshot(), createdId, ...(lastMoveUndo && { undoMoveToken: lastMoveUndo.token }) };
     });
     queue = run; return run;
   }

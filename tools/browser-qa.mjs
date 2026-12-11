@@ -5,7 +5,7 @@ import { createStudioServer } from './server.mjs';
 import { ensureLectureReports, reportRoot, argumentValue, writeJson, lectureRoot } from './lib/project.mjs';
 import { revisionOf } from './lib/editor-store.mjs';
 import { launchBrowser, until, sleep } from './lib/browser.mjs';
-import { CATEGORIES } from '../src/core.js';
+import { inspectSlideLayout } from './lib/slide-layout-qa.mjs';
 
 let session, server, cdp;
 const checks = [];
@@ -417,91 +417,10 @@ try {
     // 画像（とその上のラベル枠の大きさ）が確定してから検査・撮影する。
     await until(() => cdp.evaluate("[...document.querySelectorAll('#slide-content img')].every(img => img.complete && img.naturalWidth > 0)"), `スライド${index + 1}の画像を読み込めません`);
     await sleep(100);
-    const layoutErrors = await cdp.evaluate(`(() => {
-      const stage=document.getElementById('stage').getBoundingClientRect();
-      const footer=document.querySelector('.slide-footer').getBoundingClientRect();
-      const heading=document.querySelector('h1');
-      const blocks=[...document.querySelectorAll('#slide-content [data-block]')];
-      const issues=[];
-      if(slideStudio.player.slide.layout==='document') {
-        for(const el of [heading,...blocks].filter(Boolean)){
-          const r=el.getBoundingClientRect();
-          if(r.left<stage.left-1||r.top<stage.top-1||r.right>stage.right+1||r.bottom>stage.bottom+1)issues.push(el.textContent||el.alt||'画像');
-          if(el.clientWidth&&el.scrollWidth>el.clientWidth+2)issues.push('文字の幅: '+el.textContent.slice(0,25));
-        }
-        return issues;
-      }
-      const h=heading.getBoundingClientRect();
-      // 年表（timeline）は年・出来事を列の外へ広げて上下交互に置くため、列ではなく文字の箱で測る。
-      for(const block of [heading,...blocks]) {
-        const el=block.matches('.layout-timeline .blocks > [data-block]') ? block.querySelector('.block-body') : block;
-        const r=el.getBoundingClientRect();
-        if(r.left < stage.left || r.right > stage.right || r.bottom > footer.top-10 || el.scrollWidth > el.clientWidth+2 || el.scrollHeight > el.clientHeight+2) issues.push(el.textContent);
-      }
-      for(const el of blocks) if(el.getBoundingClientRect().top < h.bottom-1) issues.push('見出しと本文が重なっています');
-      return issues;
-    })()`);
+    const { layoutIssues, designIssues } = await inspectSlideLayout(cdp);
+    const layoutErrors = layoutIssues.map(issue => issue.message);
+    const designErrors = [...new Set(designIssues.map(issue => issue.message))];
     if (layoutErrors.length) throw new Error(`スライド${index + 1}のはみ出し: ${layoutErrors.join(' / ')}`);
-    // デザイン規格：右上SAKUSURA・右下ページ番号・左下表題、見出し40px・本文28px、文字は2階調のグレー。
-    const designErrors = await cdp.evaluate(`(() => {
-      const stage=document.getElementById('stage').getBoundingClientRect();
-      const issues=[]; const css=el=>getComputedStyle(el);
-      // 講義のCSS（LLMにおまかせ・CSSテンプレート）があれば見た目の規格（位置・文字サイズ・色・書体）は検査せず、構成ルールが自由（rules: free）なら構成の規格を検査しない。
-      const appearance=slideStudio.player.slide.appearance;
-      const themed=!!(appearance ? appearance.css : slideStudio.player.lecture.theme?.css), free=slideStudio.player.lecture.rules==='free';
-      const corner=(id,label,right,bottom)=>{ const el=document.getElementById(id); const r=el.getBoundingClientRect();
-        if(!el.textContent.trim()) issues.push(label+'が空です');
-        if((r.left+r.right)/2 > stage.left+stage.width/2 !== right || (r.top+r.bottom)/2 > stage.top+stage.height/2 !== bottom) issues.push(label+'の位置が違います'); };
-      if(!themed){ corner('brand','右上のSAKUSURA',true,false); corner('slide-number','右下のページ番号',true,true); corner('lecture-title','左下の表題',false,true); }
-      if(!free && document.getElementById('brand').textContent.trim()!=='SAKUSURA') issues.push('右上はSAKUSURAです');
-      if(document.getElementById('slide-number').textContent.trim()!==String(slideStudio.player.index+1).padStart(2,'0')) issues.push('ページ番号が違います');
-      const layout=slideStudio.player.slide.layout, freeform=slideStudio.player.slide.document?.freeform===true;
-      if(!free && layout==='title' && slideStudio.player.lecture.demo!==true && !/^#\\d+$/.test(document.querySelector('.deck-number')?.textContent||'')) issues.push('サムネイルに #演題番号 がありません');
-      const heading=document.querySelector('h1');
-      const normalHeadingSize=heading&&!heading.hasAttribute('data-format-size');
-      if(!themed && !freeform && normalHeadingSize && !['title','message'].includes(layout) && css(heading).fontSize!=='40px') issues.push('見出しが40pxではありません');
-      if(!themed) for(const el of document.querySelectorAll('.block-text:not([data-format-size])')) if(css(el).fontSize!=='28px') issues.push('本文が28pxではありません');
-      if(!themed && normalHeadingSize && layout==='message' && css(heading).fontSize!==(slideStudio.player.slide.people?.length ? '68px' : '76px')) issues.push('一文スライドの一文が76px（人物紹介つきは68px）ではありません');
-      // 本文の下のまとめの一文：28px・1行に収まること（省略記号で切れていないこと）
-      for(const el of document.querySelectorAll('.slide-note')) {
-        if(!themed && !el.hasAttribute('data-format-size') && css(el).fontSize!=='28px') issues.push('まとめの一文が28pxではありません');
-        if(el.scrollWidth>el.clientWidth+1) issues.push('まとめの一文が1行に収まりません: '+el.textContent.slice(0,20));
-        // 本文・画像の下端が、まとめの一文の線より上にあること（16pxの余白）
-        const top=el.getBoundingClientRect().top;
-        for(const other of document.querySelectorAll('.blocks .block-text, .blocks .block-detail, .blocks .block-label, .blocks img, .slide-image')) if(other.getBoundingClientRect().bottom>top-16) { issues.push('本文がまとめの一文に近すぎるか重なっています: '+(other.textContent||other.alt||'画像').slice(0,20)); break; }
-      }
-      const grays=new Set(['rgb(51, 51, 51)','rgb(118, 118, 118)','rgb(138, 138, 138)']);
-      if(!themed) for(const el of document.querySelectorAll('#slide-content *')) if(!el.closest('[data-format-color]')&&el.childNodes.length&&[...el.childNodes].some(n=>n.nodeType===3&&n.textContent.trim())&&!grays.has(css(el).color)) issues.push('グレー以外の文字色: '+el.textContent.slice(0,20));
-      if(!free && layout==='message' && document.querySelectorAll('#slide-content [data-block]').length) issues.push('一文スライドに本文があります');
-      // カテゴリの配色（左端の帯の色）と、サムネイルのカテゴリ名
-      const category=${JSON.stringify(CATEGORIES)}[appearance ? appearance.category : slideStudio.player.lecture.category];
-      if(category && !themed){
-        if(css(document.getElementById('stage')).getPropertyValue('--primary').trim()!==category.colors.primary) issues.push('カテゴリの配色が反映されていません');
-        if(layout==='title' && document.querySelector('.category-tag')?.textContent!==category.name) issues.push('サムネイルにカテゴリ名がありません');
-      }
-      if(!themed && !freeform && heading && !heading.querySelector('[data-format-font]') && !/Noto Sans JP|BIZ UDPGothic/.test(css(heading).fontFamily)) issues.push('書体が規格外です');
-      // 画像の上のラベル：スライドの外にはみ出さない・ラベル同士が重ならない
-      const tags=[...document.querySelectorAll('.image-label span')].map(el=>({text:el.textContent,r:el.getBoundingClientRect()}));
-      for(const t of tags) if(t.r.left<stage.left||t.r.right>stage.right||t.r.top<stage.top||t.r.bottom>stage.bottom) issues.push('ラベルがはみ出しています: '+t.text);
-      for(let i=0;i<tags.length;i++) for(let j=i+1;j<tags.length;j++){const a=tags[i].r,b=tags[j].r; if(a.left<b.right-2&&b.left<a.right-2&&a.top<b.bottom-2&&b.top<a.bottom-2) issues.push('ラベルが重なっています: '+tags[i].text+' / '+tags[j].text);}
-      // 編集画面で足した図形・文字：スライドの内側・左端の帯や固定要素（SAKUSURA・ページ番号・表題）と重ならない。
-      // 文字は28px／40px・グレー2階調・枠からはみ出さない・見出しや本文の文字と重ならない。
-      const overlap=(a,b)=>a.left<b.right-2&&b.left<a.right-2&&a.top<b.bottom-2&&b.top<a.bottom-2;
-      const fixed=['brand','slide-number','lecture-title'].map(id=>document.getElementById(id).getBoundingClientRect());
-      const band=document.getElementById('stage').getBoundingClientRect().left+69*stage.width/1920;
-      const texts=[...document.querySelectorAll('#slide-content .heading-text, #slide-content .block-text, #slide-content .block-label, #slide-content .block-detail, #slide-content .slide-note')].map(el=>el.getBoundingClientRect());
-      for(const el of document.querySelectorAll('.shape-layer .shape')) {
-        const r=el.getBoundingClientRect(), name=el.classList.contains('shape-text')?'追加した文字「'+el.textContent.slice(0,12)+'」':'追加した図形（'+el.dataset.element+'）';
-        if(r.left<band-1||r.right>stage.right+1||r.top<stage.top-1||r.bottom>stage.bottom+1) issues.push(name+'がスライドの外または左端の帯にはみ出しています');
-        if(fixed.some(f=>overlap(r,f))) issues.push(name+'がSAKUSURA・ページ番号・表題と重なっています');
-        if(!el.classList.contains('shape-text')) continue;
-        if(!themed && !el.hasAttribute('data-format-size') && !['28px','40px'].includes(css(el).fontSize)) issues.push(name+'が28px／40pxではありません');
-        if(!themed && !el.hasAttribute('data-format-color') && !grays.has(css(el).color)) issues.push(name+'がグレー以外の文字色です');
-        if(el.scrollWidth>el.clientWidth+2) issues.push(name+'が枠からはみ出しています');
-        if(texts.some(t=>overlap(r,t))) issues.push(name+'が見出し・本文の文字と重なっています');
-      }
-      return [...new Set(issues)];
-    })()`);
     if (designErrors.length) throw new Error(`スライド${index + 1}のデザイン規格: ${designErrors.join(' / ')}`);
     const file = `slide-${String(index + 1).padStart(3, '0')}.png`;
     const shot = await cdp.send('Page.captureScreenshot', { format: 'png' }, sessionId);

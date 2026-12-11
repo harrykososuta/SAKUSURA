@@ -1,0 +1,595 @@
+/* 編集画面のスライド上添削（ピンコメント＋手書き赤ペン）UI。
+   再生画面・動画・PDFには一切読み込まれない。 */
+
+.review-toolbar-group { margin-left: 4px; padding-left: 8px; border-left: 1px solid var(--ui-line); }
+.editor-toolbar button#review-toggle[aria-pressed="true"] {
+  background: #e5252a;
+  border-color: #c81e23;
+  color: #fff;
+}
+.editor-toolbar button#review-toggle[aria-pressed="true"] .review-badge {
+  background: #fff;
+  color: #c81e23;
+}
+.editor-toolbar button#review-visibility[aria-pressed="true"] {
+  background: var(--ui-accent-soft);
+  border-color: var(--ui-accent-line);
+  color: var(--ui-accent-ink);
+}
+.review-badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 18px;
+  height: 18px;
+  padding: 0 5px;
+  border-radius: 999px;
+  background: #e5252a;
+  color: #fff;
+  font-size: 11px;
+  font-weight: 700;
+  line-height: 1;
+}
+.review-badge[hidden] { display: none; }
+
+/* 共有で受け取った講義の案内バー */
+.share-banner {
+  flex: none;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 14px;
+  padding: 6px 16px;
+  background: color-mix(in srgb, var(--ui-accent-soft) 75%, var(--ui-surface));
+  border-bottom: 1px solid var(--ui-accent-line);
+  font-size: 12.5px;
+  color: var(--ui-text-strong);
+}
+.share-banner[hidden] { display: none; }
+.share-banner-tag {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: var(--ui-accent);
+  color: #fff;
+  font-size: 11px;
+  font-weight: 700;
+}
+.share-banner-text { flex: 1; min-width: 180px; }
+.share-banner-actions { display: flex; align-items: center; gap: 6px; }
+.share-banner-actions button {
+  padding: 4px 10px;
+  font-size: 12px;
+  border: 1px solid var(--ui-accent-line);
+  background: var(--ui-surface);
+  color: var(--ui-text-strong);
+  cursor: pointer;
+}
+.share-banner-actions button:hover { background: var(--ui-accent-soft); }
+.share-banner-actions button.is-review-cta {
+  background: #e5252a;
+  border-color: #c81e23;
+  color: #fff;
+  font-weight: 700;
+}
+.share-banner-actions button.is-review-cta:hover { background: #c81e23; }
+body.is-review-mode #share-banner-review { display: none; }
+
+/* キャンバス上部の添削ツールバー */
+.review-bar {
+  flex: none;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+  padding: 7px 14px;
+  background: color-mix(in srgb, #e5252a 7%, var(--ui-surface));
+  border-bottom: 1px solid color-mix(in srgb, #e5252a 30%, var(--ui-line));
+  font-size: 12px;
+}
+.review-bar[hidden] { display: none; }
+.review-bar-group {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+.review-bar-group + .review-bar-group {
+  padding-left: 10px;
+  border-left: 1px solid var(--ui-line);
+}
+.review-bar button {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  min-height: 28px;
+  padding: 4px 9px;
+  border: 1px solid var(--ui-line);
+  background: var(--ui-surface);
+  color: var(--ui-text-strong);
+  font-size: 12px;
+  cursor: pointer;
+}
+.review-bar button:hover:not(:disabled) {
+  background: var(--ui-accent-soft);
+  border-color: var(--ui-accent-line);
+}
+.review-bar button[aria-pressed="true"] {
+  background: #e5252a;
+  border-color: #c81e23;
+  color: #fff;
+  font-weight: 700;
+}
+.review-bar button:disabled { opacity: .45; cursor: not-allowed; }
+.review-bar-pen-options { display: inline-flex; align-items: center; gap: 6px; }
+.review-bar-pen-options[hidden] { display: none; }
+
+.review-color-dot {
+  width: 22px;
+  height: 22px;
+  min-height: 22px !important;
+  padding: 0 !important;
+  border-radius: 50% !important;
+  border: 2px solid var(--ui-surface) !important;
+  box-shadow: 0 0 0 1px var(--ui-line-strong);
+  justify-content: center;
+}
+.review-color-dot[aria-pressed="true"] {
+  box-shadow: 0 0 0 2px #111, 0 0 0 4px var(--ui-surface);
+  transform: scale(1.1);
+}
+.review-width-btn { min-width: 28px; justify-content: center; padding: 3px 7px !important; }
+.review-width-btn[aria-pressed="true"] {
+  background: var(--ui-text-strong) !important;
+  border-color: var(--ui-text-strong) !important;
+  color: var(--ui-surface) !important;
+}
+
+.review-author-field {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--ui-text);
+  margin-left: auto;
+  white-space: nowrap;
+}
+.review-author-field input {
+  width: 136px;
+  padding: 4px 8px;
+  border: 1px solid var(--ui-line);
+  border-radius: 6px;
+  background: var(--ui-surface);
+  color: var(--ui-text-strong);
+  font-size: 12px;
+}
+.review-save-status {
+  font-size: 11.5px;
+  color: var(--ui-text-muted);
+  white-space: nowrap;
+}
+
+/* スライド上のオーバーレイ（#stage-shell 内に重ねる。1920x1080比率と一致） */
+#review-overlay {
+  position: absolute;
+  inset: 0;
+  z-index: 16;
+  pointer-events: none;
+  user-select: none;
+}
+#review-overlay[hidden] { display: none; }
+body.is-review-mode #selection-box,
+body.is-review-mode #selection-members { display: none !important; }
+body.is-review-mode #review-overlay { pointer-events: auto; }
+body.is-review-mode[data-review-tool="pin"] #review-overlay { cursor: crosshair; }
+body.is-review-mode[data-review-tool="pen"] #review-overlay { cursor: crosshair; touch-action: none; }
+body.is-review-mode[data-review-tool="eraser"] #review-overlay { cursor: pointer; }
+
+#review-strokes {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  overflow: visible;
+  pointer-events: none;
+}
+#review-strokes path {
+  fill: none;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  opacity: .92;
+}
+body.is-review-mode[data-review-tool="eraser"] #review-strokes path {
+  pointer-events: stroke;
+  cursor: pointer;
+}
+body.is-review-mode[data-review-tool="eraser"] #review-strokes path:hover {
+  opacity: .45;
+  filter: drop-shadow(0 0 4px rgba(229, 37, 42, .8));
+}
+
+#review-pins {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+}
+.editor-app .review-pin {
+  position: absolute;
+  transform: translate(-50%, -100%);
+  width: 30px;
+  height: 30px;
+  padding: 0 !important;
+  border-radius: 50% 50% 50% 4px !important;
+  transform-origin: center bottom;
+  border: 2px solid #fff;
+  background: #e5252a;
+  color: #fff;
+  font-size: 12px;
+  font-weight: 800;
+  line-height: 1;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  box-shadow: 0 3px 10px rgba(0, 0, 0, .28);
+  pointer-events: auto;
+  cursor: pointer;
+  z-index: 2;
+  transition: transform .12s ease, box-shadow .12s ease;
+}
+.editor-app .review-pin:hover,
+.editor-app .review-pin.is-active,
+.editor-app .review-pin:focus-visible {
+  background: #c81e23;
+  color: #fff;
+  border-color: #fff;
+  transform: translate(-50%, -100%) scale(1.16);
+  box-shadow: 0 4px 14px rgba(229, 37, 42, .45);
+  z-index: 5;
+}
+.editor-app .review-pin.is-resolved,
+.editor-app .review-pin.is-resolved:hover,
+.editor-app .review-pin.is-resolved.is-active,
+.editor-app .review-pin.is-resolved:focus-visible {
+  background: #16a34a;
+  color: #fff;
+  opacity: .88;
+}
+.editor-app .review-pin.is-draft,
+.editor-app .review-pin.is-draft:hover {
+  background: #f59e0b;
+  color: #fff;
+  animation: review-pin-pulse 1s ease-in-out infinite alternate;
+}
+@keyframes review-pin-pulse {
+  from { transform: translate(-50%, -100%) scale(1); }
+  to { transform: translate(-50%, -100%) scale(1.14); }
+}
+
+/* ピンの吹き出しカード（スライド上） */
+#review-popover {
+  position: absolute;
+  z-index: 25;
+  width: 310px;
+  max-width: calc(100% - 16px);
+  max-height: calc(100% - 16px);
+  overflow-y: auto;
+  padding: 12px;
+  border: 1px solid var(--ui-line-strong);
+  border-radius: 10px;
+  background: var(--ui-surface);
+  color: var(--ui-text-strong);
+  box-shadow: 0 12px 32px rgba(15, 23, 42, .24);
+  pointer-events: auto;
+  font-size: 12.5px;
+  line-height: 1.5;
+}
+#review-popover[hidden] { display: none; }
+.review-pop-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 8px;
+}
+.review-pop-head strong { font-size: 13px; display: flex; align-items: center; gap: 6px; }
+.review-pop-close {
+  padding: 2px 7px !important;
+  border: 0;
+  background: transparent;
+  color: var(--ui-text-muted);
+  font-size: 16px;
+  cursor: pointer;
+}
+.review-pop-close:hover { background: var(--ui-accent-soft); color: var(--ui-text-strong); }
+.review-pop-meta {
+  font-size: 11px;
+  color: var(--ui-text-muted);
+  margin-bottom: 6px;
+}
+.review-pop-body {
+  white-space: pre-wrap;
+  word-break: break-word;
+  padding: 8px 10px;
+  border-radius: 7px;
+  background: var(--ui-canvas);
+  margin-bottom: 8px;
+}
+.review-pop-replies {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin: 0 0 8px;
+  padding-left: 10px;
+  border-left: 2px solid var(--ui-line);
+}
+.review-reply-item {
+  font-size: 12px;
+  padding: 6px 8px;
+  border-radius: 6px;
+  background: var(--ui-surface-2, var(--ui-canvas));
+}
+.review-reply-meta {
+  font-size: 11px;
+  color: var(--ui-text-muted);
+  margin-bottom: 2px;
+}
+.review-reply-text { white-space: pre-wrap; word-break: break-word; }
+.review-pop-form { display: flex; flex-direction: column; gap: 7px; }
+.review-pop-form textarea {
+  width: 100%;
+  min-height: 62px;
+  padding: 7px 9px;
+  border: 1px solid var(--ui-line);
+  border-radius: 6px;
+  background: var(--ui-surface);
+  color: var(--ui-text-strong);
+  resize: vertical;
+  font-size: 12.5px;
+  line-height: 1.5;
+}
+.review-pop-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  margin-top: 4px;
+}
+.review-pop-actions-right { display: flex; gap: 6px; margin-left: auto; }
+.review-pop-actions button {
+  padding: 5px 10px;
+  font-size: 12px;
+  border: 1px solid var(--ui-line);
+  background: var(--ui-surface);
+  color: var(--ui-text-strong);
+  cursor: pointer;
+}
+.review-pop-actions button:hover { background: var(--ui-accent-soft); }
+.review-pop-actions button.is-primary {
+  background: #e5252a;
+  border-color: #c81e23;
+  color: #fff;
+  font-weight: 700;
+}
+.review-pop-actions button.is-primary:hover { background: #c81e23; }
+.review-pop-actions button.is-resolve {
+  border-color: #16a34a;
+  color: #15803d;
+}
+.review-pop-actions button.is-danger {
+  border-color: transparent;
+  color: #dc2626;
+}
+.review-pop-actions button.is-danger:hover { background: #fee2e2; }
+
+/* 右パネルのタブ切替（内容を編集 / 添削） */
+.panel-tabs {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+}
+.panel-tab {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 5px 10px !important;
+  border: 1px solid transparent;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--ui-text-muted);
+  font-size: 13px;
+  font-weight: 700;
+  cursor: pointer;
+}
+.panel-tab:hover { background: var(--ui-accent-soft); color: var(--ui-text-strong); }
+.panel-tab[aria-selected="true"] {
+  background: var(--ui-accent-soft);
+  border-color: var(--ui-accent-line);
+  color: var(--ui-text-strong);
+}
+
+/* 右パネル：添削一覧 */
+.reviews-content {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 0 16px 24px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+.reviews-content[hidden] { display: none; }
+.reviews-filters {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding-bottom: 10px;
+  border-bottom: 1px solid var(--ui-line);
+}
+.reviews-scope {
+  display: inline-flex;
+  border: 1px solid var(--ui-line);
+  border-radius: 6px;
+  overflow: hidden;
+}
+.reviews-scope button {
+  padding: 4px 10px;
+  border: 0;
+  border-radius: 0 !important;
+  background: transparent;
+  color: var(--ui-text);
+  font-size: 12px;
+  cursor: pointer;
+}
+.reviews-scope button[aria-pressed="true"] {
+  background: var(--ui-accent);
+  color: #fff;
+  font-weight: 700;
+}
+.reviews-check {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 12px;
+  color: var(--ui-text);
+  cursor: pointer;
+}
+.reviews-strokes-box {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 8px 10px;
+  border: 1px solid var(--ui-line);
+  border-radius: 8px;
+  background: var(--ui-canvas);
+  font-size: 12px;
+}
+.reviews-strokes-actions { display: flex; gap: 4px; }
+.reviews-strokes-actions button {
+  padding: 4px 8px;
+  font-size: 11.5px;
+  border: 1px solid var(--ui-line);
+  background: var(--ui-surface);
+  color: var(--ui-text-strong);
+  cursor: pointer;
+}
+.reviews-strokes-actions button:disabled { opacity: .45; cursor: not-allowed; }
+.reviews-list { display: flex; flex-direction: column; gap: 10px; }
+.reviews-empty {
+  padding: 18px 12px;
+  text-align: center;
+  color: var(--ui-text-muted);
+  font-size: 12.5px;
+  line-height: 1.7;
+  border: 1px dashed var(--ui-line);
+  border-radius: 8px;
+}
+.review-card {
+  padding: 10px 11px;
+  border: 1px solid var(--ui-line);
+  border-left: 4px solid #e5252a;
+  border-radius: 8px;
+  background: var(--ui-surface);
+  cursor: pointer;
+  transition: border-color .12s ease, background .12s ease;
+}
+.review-card:hover { background: var(--ui-accent-soft); }
+.review-card.is-active {
+  border-color: #e5252a;
+  box-shadow: 0 0 0 1px rgba(229, 37, 42, .25);
+}
+.review-card.is-resolved {
+  border-left-color: #16a34a;
+  opacity: .78;
+}
+.review-card-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  margin-bottom: 4px;
+  font-size: 11.5px;
+}
+.review-card-num {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-weight: 700;
+  color: var(--ui-text-strong);
+}
+.review-card-pill {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 20px;
+  height: 20px;
+  padding: 0 5px;
+  border-radius: 999px;
+  background: #e5252a;
+  color: #fff;
+  font-size: 11px;
+  font-weight: 700;
+}
+.review-card.is-resolved .review-card-pill { background: #16a34a; }
+.review-card-status {
+  font-size: 11px;
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: #fee2e2;
+  color: #b91c1c;
+  font-weight: 700;
+}
+.review-card.is-resolved .review-card-status {
+  background: #dcfce7;
+  color: #15803d;
+}
+.review-card-text {
+  font-size: 12.5px;
+  line-height: 1.5;
+  white-space: pre-wrap;
+  word-break: break-word;
+  margin-bottom: 5px;
+}
+.review-card-meta {
+  display: flex;
+  justify-content: space-between;
+  gap: 6px;
+  font-size: 11px;
+  color: var(--ui-text-muted);
+}
+.reviews-panel-foot {
+  margin-top: auto;
+  padding-top: 12px;
+  border-top: 1px solid var(--ui-line);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.reviews-panel-foot button {
+  width: 100%;
+  padding: 8px 12px;
+  font-size: 12.5px;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+/* 左スライド一覧の添削バッジ */
+.slide-review-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: #fee2e2;
+  color: #b91c1c;
+  font-size: 10.5px;
+  font-weight: 700;
+  line-height: 1.4;
+}
+.slide-review-badge.is-all-resolved {
+  background: #dcfce7;
+  color: #15803d;
+}

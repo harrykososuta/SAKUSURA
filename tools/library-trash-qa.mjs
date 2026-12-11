@@ -36,15 +36,18 @@ try {
 
   // 1. 受け取り箱の講義を、自分のカテゴリのフォルダーへドラッグする（カテゴリが違っても移せる）。
   await open('/library?view=inbox');
+  await cdp.evaluate(`document.querySelector('.tree-button[data-category="${mine}"]').closest('.tree-row').querySelector('.tree-toggle').click()`);
   const dropped = await cdp.evaluate(`(async () => {
-    const row = document.querySelector('#lecture-list tr'); const target = [...document.querySelectorAll('[data-drop-zone]')].find(el => el.textContent.includes('整理先'));
-    if (!row || !target) return 'missing:' + !!row + ':' + !!target;
+    const row = document.querySelector('#lecture-list tr');
+    const target = document.querySelector('.tree-button[data-folder="${folderId}"]');
+    if (!row || !target?.offsetParent) return 'missing:' + !!row + ':' + !!target?.offsetParent;
     const dt = new DataTransfer(); const fire = (el, type) => el.dispatchEvent(new DragEvent(type, { bubbles: true, cancelable: true, dataTransfer: dt }));
     fire(row, 'dragstart'); const over = !fire(target, 'dragover'); const blocked = target.classList.contains('drop-blocked'); fire(target, 'drop');
     return JSON.stringify({ over, blocked });
   })()`);
   assert.deepEqual(JSON.parse(dropped), { over: true, blocked: false }, `受け取った講義をフォルダーへドロップできません: ${dropped}`);
-  await until(() => cdp.evaluate("document.getElementById('library-status').textContent.includes('移動しました')"), 'ドラッグ後に移動されません');
+  await until(() => cdp.evaluate("!document.getElementById('move-notice').hidden&&document.getElementById('move-status').textContent.includes('移動しました')"), 'ドラッグ後に移動されません');
+  assert.equal(await cdp.evaluate("document.getElementById('undo-move').hidden"), true);
   view = await store.snapshot();
   const received = view.lectures.find(item => item.name === 'zz-inbox-received');
   assert.equal(received.folderId, folderId); assert.deepEqual(categoryChanges, [['zz-inbox-received', mine]]); assert.deepEqual(leftInbox, ['zz-inbox-received']);

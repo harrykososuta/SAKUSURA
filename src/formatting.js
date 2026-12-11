@@ -34,7 +34,17 @@ const common = ['opacity', 'angle'];
 const line = ['stroke', 'strokeWidth', 'strokeStyle', ...common];
 const byKind = { text: [...text, ...common], image: common, rect: ['fill', ...line, 'radius'], circle: ['fill', ...line], line, arrow: line };
 
+export function formatOnlyText(slide, key) {
+  if (key === 'eyebrow' || key === 'brand') return true;
+  if (key === 'deck-number') return slide.layout === 'title';
+  if (key === 'center') return slide.layout === 'cycle';
+  if (/^column:\d+$/.test(key)) return slide.layout === 'table' && Number(key.slice(7)) < (slide.columns?.length ?? 0);
+  const person = /^person:(.+)\.(name|text)$/.exec(key);
+  return !!person && Array.isArray(slide.people) && slide.people.some(item => item?.id === person[1]);
+}
+
 export function fieldsForElement(slide, key) {
+  if (formatOnlyText(slide, key)) return text;
   if (key === 'title' || (key === 'note' && slide.note)) return byKind.text;
   if (key === 'image' && slide.image) return byKind.image;
   if (key.startsWith('shape:') && Array.isArray(slide.shapes)) {
@@ -72,8 +82,8 @@ export function validateFormatting(slide) {
 }
 
 export function textElements(element) {
-  if (element.matches('.shape-text, .slide-note')) return [element];
-  return [...element.querySelectorAll('.heading-text, .block-label, .block-text, .block-detail, .bar-unit, .bar-value, .code-line')];
+  if (element.matches('[data-format-element], .shape-text, .slide-note')) return [element];
+  return [...element.querySelectorAll('.heading-text, .block-label, .block-text, .block-detail, .bar-value, .code-line, .term-command, .term-output')];
 }
 
 export function applyElementFormat(element, format, unit = 1) {
@@ -125,4 +135,22 @@ export function applyContentFormatting(content, slide) {
     const unit = element._documentGeometry ? 1920 / slide.document.width : 1;
     applyElementFormat(element, slide.formatting[element.dataset.element], unit);
   }
+  for (const element of content.querySelectorAll('[data-format-element]')) {
+    applyElementFormat(element, slide.formatting[element.dataset.formatElement]);
+  }
+}
+
+// ヘッダーはページ送りでDOMを使い回すため、前のページの書式を戻してから描画する。
+const headerStyles = new WeakMap();
+export function formatHeaderText(element, key, slide) {
+  if (headerStyles.has(element)) {
+    const original = headerStyles.get(element);
+    if (original === null) element.removeAttribute('style'); else element.setAttribute('style', original);
+    for (const marker of ['formatFont', 'formatSize', 'formatColor']) delete element.dataset[marker];
+    headerStyles.delete(element);
+  }
+  element.dataset.formatElement = key;
+  if (!slide.formatting?.[key]) return;
+  headerStyles.set(element, element.getAttribute('style'));
+  applyElementFormat(element, slide.formatting[key]);
 }

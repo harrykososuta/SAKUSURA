@@ -4,7 +4,7 @@
 import { spawn } from 'node:child_process';
 import { readdir, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import { ROOT, ensureLectureReports, argumentValue, writeJson } from './lib/project.mjs';
+import { ROOT, ensureLectureReports, argumentValue, writeJson, loadLecture } from './lib/project.mjs';
 import { checkLecture } from './qa.mjs';
 
 // 段階ごとの制限時間（秒）。超えたら子プロセスを止め、その段階を FAIL として理由を残す。
@@ -48,7 +48,7 @@ const production = process.argv.includes('--production');
 const silent = process.argv.includes('--silent'); // TTSなし（無音）で作る講義
 const browser = process.argv.includes('--browser'), pdf = process.argv.includes('--pdf'), motion = process.argv.includes('--motion');
 const steps = [];
-const manualReview = ['ナレーションの誤読・声・音質を試聴', '図解と発話の意味が合うか確認', 'OBSのテスト録画で映像・音声・解像度を確認'];
+let manualReview = ['ナレーションの誤読・声・音質を試聴', '図解と発話の意味が合うか確認', 'OBSのテスト録画で映像・音声・解像度を確認'];
 let qa = null, shapeReview = [], reportDir, current = null, screenshotsReady = false;
 const started = Date.now();
 
@@ -128,6 +128,8 @@ try {
     shapeReview = [...qa.shapes.unread.map(item => `${item.page}枚目「${item.text}」：ナレーションで読まれていません。読ませますか？`), ...qa.shapes.untimed.map(item => `${item.page}枚目 ${item.name}：表示タイミングが未設定です（最初から表示）`)];
     return { passed: qa.passed };
   });
+  // 出現の型の検査。対象の講義だけ実行し、人が見る項目も足す（検査がない環境では飛ばす）。
+  let lecture = null; try { lecture = await loadLecture(name); } catch { /* 講義QAの段階で理由が出る */ }
   if (browser) {
     const result = await stage('ブラウザ操作・表示', LIMITS.browser, async () => failureOf(await run(['tools/browser-qa.mjs', '--lecture', name], { limit: LIMITS.browser, capture: true })));
     screenshotsReady = result.passed;

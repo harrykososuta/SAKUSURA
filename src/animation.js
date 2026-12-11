@@ -3,6 +3,7 @@ export const MOTION = Object.freeze({ enter: .25, link: .25, verdict: .2, focus:
 export const ANIMATION_TYPES = { subtle: '軽快な出現', flow: '矢印 → 要素', preview: '全体を予告', focus: '説明中に注目', limit: '上限で停止', none: '動きなし' };
 export const basicLayouts = new Set(['title', 'agenda', 'statement', 'figure', 'flow', 'steps', 'compare', 'table', 'bars', 'stack', 'takehome', 'message']);
 // 動き多め（lecture.motion: "rich"）。挿入したスライドは挿入元の設定（appearance）に従う。
+// 出現の型（lecture.style）を指定した講義は、出現を cue ごとに時刻から描くため動き多めとして扱う。
 export const richMotion = (lecture, slide) => { const source = slide?.appearance ?? lecture; return source?.motion === 'rich' || source?.category === 'ai'; };
 export const usesPresentationMotion = (lecture, slide) => slide.animation?.type !== 'none' && (['subtle', 'flow', 'preview', 'focus', 'limit'].includes(slide.animation?.type) || (richMotion(lecture, slide) && basicLayouts.has(slide.layout)));
 export function supportsAnimation(layout, type) {

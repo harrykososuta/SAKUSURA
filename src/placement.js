@@ -36,6 +36,11 @@ export function fitImage(figure) {
   if (!img?.naturalWidth || !frame) return;
   const crop = figure._crop ?? { x: 0, y: 0, width: 1, height: 1 };
   const width = img.naturalWidth * crop.width, height = img.naturalHeight * crop.height;
-  const scale = Math.min(figure.clientWidth / width, figure.clientHeight / height);
+  const style = typeof getComputedStyle === 'function' ? getComputedStyle(figure) : null;
+  const padX = style ? (parseFloat(style.paddingLeft) || 0) + (parseFloat(style.paddingRight) || 0) : 0;
+  const padY = style ? (parseFloat(style.paddingTop) || 0) + (parseFloat(style.paddingBottom) || 0) : 0;
+  const boxWidth = Math.max(0, figure.clientWidth - padX);
+  const boxHeight = Math.max(0, figure.clientHeight - padY);
+  const scale = Math.min(boxWidth / width, boxHeight / height);
   frame.style.width = `${width * scale}px`; frame.style.height = `${height * scale}px`;
 }

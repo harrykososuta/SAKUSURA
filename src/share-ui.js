@@ -75,6 +75,13 @@ function summaryRows(summary) {
   if (summary.originId) row('元の共有ID', `${summary.originId}（改変版）`);
   if (summary.exportedAt) row('作成日時', new Date(summary.exportedAt).toLocaleString('ja-JP'));
   if (summary.lecture) row('音声', summary.lecture.audio ? 'あり' : 'なし（取り込んだあとTTSで作れます）');
+  if (summary.reviews?.hasAny) {
+    const parts = [];
+    if (summary.reviews.openPins) parts.push(`未解決コメント ${summary.reviews.openPins}件`);
+    if (summary.reviews.resolvedPins) parts.push(`解決済み ${summary.reviews.resolvedPins}件`);
+    if (summary.reviews.strokes) parts.push(`赤ペン ${summary.reviews.strokes}本`);
+    row('スライド添削', `${parts.join('・')}（編集画面で確認できます）`);
+  }
   for (const design of summary.designs) row('デザイン', `${design.name}（${STATE[design.state]}）`);
   return list;
 }
@@ -129,19 +136,26 @@ async function submitImport(event) {
   } finally { setWorking(false, dialog); $('share-import-submit').textContent = '取り込む'; }
 }
 
-// options：{ importButton, fileInput, status(text, isError), showError?(text), refresh?(), onLectureImported?(result) }
+// options：{ importButton?, fileInput?, allowDrop?, status(text, isError), showError?(text), refresh?(), onLectureImported?(result) }
+let shareListenersBound = false;
 export function setupShare(options) {
   ctx = options;
   if (!$('share-export-dialog')) document.body.insertAdjacentHTML('beforeend', DIALOGS);
-  $('share-export-form').addEventListener('submit', submitExport);
-  $('share-import-form').addEventListener('submit', submitImport);
-  for (const dialog of [$('share-export-dialog'), $('share-import-dialog')]) {
-    dialog.addEventListener('cancel', event => { if (working) event.preventDefault(); });
-    dialog.querySelector('.share-close').addEventListener('click', () => { if (!working) dialog.close(); });
+  if (!shareListenersBound) {
+    shareListenersBound = true;
+    $('share-export-form').addEventListener('submit', submitExport);
+    $('share-import-form').addEventListener('submit', submitImport);
+    for (const dialog of [$('share-export-dialog'), $('share-import-dialog')]) {
+      dialog.addEventListener('cancel', event => { if (working) event.preventDefault(); });
+      dialog.querySelector('.share-close').addEventListener('click', () => { if (!working) dialog.close(); });
+    }
   }
-  options.importButton.addEventListener('click', () => { if (!working) options.fileInput.click(); });
-  options.fileInput.addEventListener('change', () => { const [file] = options.fileInput.files; options.fileInput.value = ''; if (file) void inspectFile(file); });
+  if (options.importButton && options.fileInput) {
+    options.importButton.addEventListener('click', () => { if (!working) options.fileInput.click(); });
+    options.fileInput.addEventListener('change', () => { const [file] = options.fileInput.files; options.fileInput.value = ''; if (file) void inspectFile(file); });
+  }
   // ZIPを画面にドラッグして取り込む（画面内の要素のドラッグとは別。ファイルのドラッグだけ受ける）。
+  if (options.allowDrop === false || !options.importButton) return;
   const hasFiles = event => [...(event.dataTransfer?.types ?? [])].includes('Files');
   let depth = 0;
   document.addEventListener('dragenter', event => { if (!hasFiles(event)) return; depth++; document.body.classList.add('share-dropping'); });

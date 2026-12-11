@@ -4,14 +4,23 @@
 <body>
   <header class="library-header"><a class="brand" href="/library" aria-label="SAKUSURA スライドライブラリ"><img class="brand-logo" src="/sakusura-logo.webp" width="95" height="48" alt="SAKUSURA サクッとスライド"></a><nav class="app-nav" aria-label="メインメニュー"><a href="/home" aria-label="HOME" title="HOME"><svg class="nav-icon" viewBox="0 0 20 20" aria-hidden="true"><path d="m2.5 9 7.5-6 7.5 6M4.5 8v9h4v-5h3v5h4V8"/></svg><span>HOME</span></a><a aria-current="page" title="いまの画面（ライブラリ）"><svg class="nav-icon" viewBox="0 0 20 20" aria-hidden="true"><rect x="3" y="3" width="6" height="6" rx="1.2"/><rect x="11" y="3" width="6" height="6" rx="1.2"/><rect x="3" y="11" width="6" height="6" rx="1.2"/><rect x="11" y="11" width="6" height="6" rx="1.2"/></svg><span>ライブラリ</span></a><a id="return-link" href="/editor"><svg class="nav-icon" viewBox="0 0 20 20" aria-hidden="true"><path d="M4 16.2 5 12l8-8 3.1 3.1-8 8z"/><path d="m11.2 5.8 3 3"/></svg><span>編集</span></a><a id="nav-play-link" href="/player" aria-label="再生" title="再生画面を開く"><svg class="nav-icon" viewBox="0 0 20 20" aria-hidden="true"><path d="M6.5 4.5v11l9-5.5z"/></svg><span>再生</span></a><a id="design-link" href="/design"><svg class="nav-icon" viewBox="0 0 20 20" aria-hidden="true"><path d="M10 3a7 7 0 1 0 0 14c1 0 1.5-.6 1.5-1.4 0-.9-.8-1.2-.8-2s.6-1.3 1.6-1.3H15a2.5 2.5 0 0 0 2.5-2.5C17.5 6 14.2 3 10 3z"/><circle cx="6.5" cy="9.2" r=".9"/><circle cx="9" cy="6.2" r=".9"/><circle cx="12.8" cy="6.6" r=".9"/></svg><span>デザイン</span></a></nav><span class="header-spacer"></span><a class="settings-link" href="/settings" title="設定（配色など）" aria-label="設定"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12.22 2h-.44a2 2 0 0 0-2 2v.18a2 2 0 0 1-1 1.73l-.43.25a2 2 0 0 1-2 0l-.15-.08a2 2 0 0 0-2.73.73l-.22.38a2 2 0 0 0 .73 2.73l.15.1a2 2 0 0 1 1 1.72v.51a2 2 0 0 1-1 1.74l-.15.09a2 2 0 0 0-.73 2.73l.22.38a2 2 0 0 0 2.73.73l.15-.08a2 2 0 0 1 2 0l.43.25a2 2 0 0 1 1 1.73V20a2 2 0 0 0 2 2h.44a2 2 0 0 0 2-2v-.18a2 2 0 0 1 1-1.73l.43-.25a2 2 0 0 1 2 0l.15.08a2 2 0 0 0 2.73-.73l.22-.39a2 2 0 0 0-.73-2.73l-.15-.08a2 2 0 0 1-1-1.74v-.5a2 2 0 0 1 1-1.74l.15-.09a2 2 0 0 0 .73-2.73l-.22-.38a2 2 0 0 0-2.73-.73l-.15.08a2 2 0 0 1-2 0l-.43-.25a2 2 0 0 1-1-1.73V4a2 2 0 0 0-2-2z"/><circle cx="12" cy="12" r="3"/></svg></a></header>
   <div class="library-layout">
+    <aside id="slide-folders" class="folder-panel" aria-labelledby="folder-panel-title">
+      <div class="folder-panel-heading"><h2 id="folder-panel-title">フォルダー</h2><span aria-hidden="true">講義数</span></div>
+      <nav id="folder-tree" aria-label="フォルダー一覧"></nav>
+      <p class="sidebar-note">スライドやフォルダーを移動先へドラッグできます。</p>
+    </aside>
     <main>
       <div id="library-error" role="alert" hidden></div><p id="library-status" role="status"></p>
+      <div id="move-notice" class="move-notice" hidden><span id="move-status" role="status"></span><button id="undo-move" type="button" hidden>元に戻す</button></div>
       <div class="library-surface">
         <div class="library-topbar">
-          <nav class="library-types" aria-label="ライブラリの種類">
-            <a id="show-slides" href="/library" aria-current="page">スライド</a>
-            <a id="show-reports" href="/library?view=reports">レポート</a>
-          </nav>
+          <div class="library-type-tools">
+            <nav class="library-types" aria-label="ライブラリの種類">
+              <a id="show-slides" href="/library" aria-current="page">スライド</a>
+              <a id="show-reports" href="/library?view=reports">レポート</a>
+            </nav>
+            <button id="toggle-slide-folders" type="button" aria-controls="slide-folders" aria-expanded="true"><svg viewBox="0 0 20 20" aria-hidden="true"><rect x="2.5" y="4" width="15" height="12" rx="1.5"/><path d="M7.5 4v12"/></svg>フォルダー表示</button>
+          </div>
           <div class="library-actions" id="slide-actions">
             <button id="share-import" class="share-import-button" type="button" title="ほかのSAKUSURAから届いた共有ファイル（ZIP）を取り込みます。ZIPを画面にドラッグしても取り込めます"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M10 3v9m-3.5-3.5L10 12l3.5-3.5"/><path d="M3.5 12.5v3a1.5 1.5 0 0 0 1.5 1.5h10a1.5 1.5 0 0 0 1.5-1.5v-3"/></svg>共有ファイルを取り込む</button>
             <input id="share-file" type="file" accept=".zip,application/zip" hidden>
@@ -27,12 +36,17 @@
           <nav id="category-tabs" class="category-tabs" aria-label="カテゴリ"></nav>
           <div class="list-toolbar">
             <div class="list-location">
+              <button id="library-up" class="icon-button" type="button" title="上の階層へ" aria-label="上の階層へ" disabled><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M10 16V4m-5 5 5-5 5 5"/></svg></button>
               <nav id="breadcrumbs" aria-label="現在の場所"></nav>
               <span class="folder-actions">
                 <button id="rename-folder" class="icon-button" type="button" title="このフォルダーの名前を変更" aria-label="このフォルダーの名前を変更" hidden><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M4 16.2 5 12l8-8 3.1 3.1-8 8z"/><path d="m11.2 5.8 3 3"/></svg></button>
                 <button id="delete-folder" class="icon-button danger-text" type="button" title="このフォルダーを削除（ごみ箱へ）" aria-label="このフォルダーを削除" hidden><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M4 6h12M8 6V4h4v2M6 6l1 10h6l1-10"/></svg></button>
               </span>
               <span id="result-count"></span><button id="empty-trash" class="danger-text" type="button" hidden>ごみ箱を空にする</button>
+              <div id="list-scope" role="group" aria-label="一覧の表示範囲" hidden>
+                <button id="scope-direct" type="button" aria-pressed="true">直下</button>
+                <button id="scope-descendants" type="button" aria-pressed="false">配下を含む</button>
+              </div>
             </div>
             <div class="search-tools">
               <div class="search-group" role="search" aria-label="ライブラリ内を検索">
@@ -116,11 +130,6 @@
       </div>
       <footer id="slide-summary" class="library-footer"><span id="total-count"></span><span>分類は自動保存されます。</span></footer>
     </main>
-    <aside id="slide-folders" class="folder-panel" aria-labelledby="folder-panel-title">
-      <div class="folder-panel-heading"><h2 id="folder-panel-title">フォルダー</h2><span aria-hidden="true">件数</span></div>
-      <nav id="folder-tree" aria-label="フォルダー一覧"></nav>
-      <p class="sidebar-note">Ctrl＋クリックで複数選択できます。スライドやフォルダーは、ドラッグで移動できます。</p>
-    </aside>
   </div>
   <dialog id="report-viewer" aria-labelledby="report-viewer-title">
     <header><h2 id="report-viewer-title"></h2><div class="report-preview-tools"><div class="report-zoom" role="group" aria-label="表示倍率"><button type="button" data-zoom="-1" title="縮小" aria-label="縮小">−</button><button type="button" data-zoom="0" class="report-zoom-label" title="100%に戻す">100%</button><button type="button" data-zoom="1" title="拡大" aria-label="拡大">＋</button></div><button id="report-viewer-popup" type="button" title="別のウィンドウで開く">ポップアップ</button><form method="dialog"><button type="submit" autofocus>閉じる</button></form></div></header>
@@ -128,7 +137,17 @@
   </dialog>
   <dialog id="report-folder-dialog"><form id="report-folder-form"><span class="dialog-eyebrow">REPORT FOLDER</span><h2 id="report-folder-title">フォルダーを作成</h2><label id="report-folder-label"><span id="report-folder-label-text">フォルダー名</span><input id="report-folder-name" type="text" maxlength="200" autocomplete="off" placeholder="例：研修資料、調査レポート"></label><p id="report-folder-message" hidden></p><p class="dialog-error" data-error role="alert" hidden></p><div class="dialog-actions"><button type="button" data-close="report-folder-dialog">キャンセル</button><button id="report-folder-submit" class="primary" type="submit">作成する</button></div></form></dialog>
   <dialog id="folder-dialog"><form id="folder-form"><span class="dialog-eyebrow">FOLDER</span><h2 id="folder-dialog-title">フォルダーを作成</h2><label>フォルダー名<input id="folder-name" type="text" maxlength="60" required autocomplete="off" placeholder="例：血管解剖、基礎編、2026年度"></label><div id="folder-location-fields"><label>カテゴリ<select id="folder-category" required></select></label><label>作成先<select id="folder-parent"></select></label></div><p class="dialog-error" data-error role="alert" hidden></p><div class="dialog-actions"><button type="button" data-close="folder-dialog">キャンセル</button><button id="folder-submit" class="primary" type="submit">作成する</button></div></form></dialog>
-  <dialog id="move-dialog"><form id="move-form"><span class="dialog-eyebrow">ORGANIZE</span><h2>スライドの移動先を変更</h2><p id="move-summary"></p><label>移動先<select id="move-target"></select></label><p class="dialog-help">スライドはほかのカテゴリ・フォルダーへも移動できます（スライドのカテゴリも変わります）。フォルダーは同じカテゴリ内で移動できます。</p><p class="dialog-error" data-error role="alert" hidden></p><div class="dialog-actions"><button type="button" data-close="move-dialog">キャンセル</button><button id="move-submit" class="primary" type="submit">移動する</button></div></form></dialog>
+  <dialog id="move-dialog" aria-labelledby="move-title">
+    <form id="move-form">
+      <h2 id="move-title">移動先を選ぶ</h2>
+      <p id="move-summary"></p>
+      <label>フォルダーを検索<input id="move-search" type="search" placeholder="フォルダー名またはカテゴリ名" autocomplete="off"></label>
+      <label>移動先<select id="move-target" size="7" aria-describedby="move-choice"></select></label>
+      <p id="move-choice" class="dialog-help" aria-live="polite"></p>
+      <p class="dialog-error" data-error role="alert" hidden></p>
+      <div class="dialog-actions"><button type="button" data-close="move-dialog">キャンセル</button><button id="move-submit" class="primary" type="submit">移動する</button></div>
+    </form>
+  </dialog>
   <dialog id="purge-dialog"><h2>ごみ箱から完全に削除</h2><p id="purge-summary"></p><ul id="purge-items"></ul><p class="dialog-help">講義のフォルダー（原稿・音声・画像）と検証結果を削除します。元に戻せません。書き出した動画・PDF（exports）は残ります。</p><p class="dialog-error" data-error role="alert" hidden></p><div class="dialog-actions"><button type="button" data-close="purge-dialog">キャンセル</button><button id="purge-submit" class="primary danger">完全に削除する</button></div></dialog>
   <dialog id="delete-dialog"><h2>選択した項目をごみ箱へ移動</h2><p id="delete-summary"></p><ul id="delete-items"></ul><p class="dialog-help">音声・画像も保持され、ごみ箱から復元できます。</p><p class="dialog-error" data-error role="alert" hidden></p><div class="dialog-actions"><button type="button" data-close="delete-dialog">キャンセル</button><button id="delete-submit" class="primary">削除する</button></div></dialog>
 

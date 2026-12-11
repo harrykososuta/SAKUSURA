@@ -5,15 +5,17 @@
 // --silent（TTSのAPIキーを登録しない場合）は音声を使わず、各スライドの表示時間（plannedSeconds）で無音の動画にする。
 // アニメーションのあるスライド（src/motion.js）は、要点のフェードと動いている間を1コマずつ撮ってつなぐ。
 import { spawn } from 'node:child_process';
-import { mkdir, readdir, rename, rm, writeFile } from 'node:fs/promises';
+import { mkdir, readdir, rm, writeFile } from 'node:fs/promises';
 import { join, relative } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { createStudioServer } from './server.mjs';
-import { ROOT, lectureRoot, loadLecture, loadTtsConfig, reportRoot, argumentValue } from './lib/project.mjs';
+import { ROOT, lectureRoot, loadTtsConfig, reportRoot, argumentValue } from './lib/project.mjs';
 import { audioManifest } from './lib/cache.mjs';
 import { imageManifest } from './lib/images.mjs';
 import { launchBrowser, until, sleep } from './lib/browser.mjs';
 import { ffmpegExecutable } from './lib/ffmpeg.mjs';
+import { readEditableLecture } from './lib/editor-store.mjs';
+import { saveVideoTimeline, videoPublicationTimeline } from './lib/publication.mjs';
 export { ffmpegExecutable };
 import { cueState } from '../src/core.js';
 import { hasMotion, motionSpans } from '../src/motion.js';
@@ -71,7 +73,7 @@ export function renderPlan(lecture, audio, { tail = 2 } = {}) {
 
 // 書き出しは上書きせず、<講義名>_001.mp4, _002.mp4 … と番号を増やして残す。
 export async function nextExportPath(name, directory = EXPORT_DIR) {
-  const pattern = new RegExp(`^${name}_(\\d{3,})\\.mp4$`); // 講義名は英小文字・数字・_・- だけ
+  const pattern = new RegExp(`^${name}_(\\d{3,})\\.(?:mp4|chapters\\.json)$`); // 講義名は英小文字・数字・_・- だけ
   let files = [];
   try { files = await readdir(directory); } catch (error) { if (error.code !== 'ENOENT') throw error; }
   const last = Math.max(0, ...files.map(file => Number(file.match(pattern)?.[1] ?? 0)));
@@ -104,7 +106,7 @@ async function renderSlideClip(ffmpeg, item, shotOf, output, signal) {
 // signal（AbortSignal）で中止できる。中止すると撮影・ffmpeg を止め、作業フォルダーと書きかけの MP4 を消して reason を投げる。
 export async function renderLecture(name, { tail = 2, keep = false, silent = false, log = console.log, signal } = {}) {
   const stopIfAborted = () => signal?.throwIfAborted();
-  const lecture = await loadLecture(name);
+  const { lecture, revision } = await readEditableLecture(name);
   // 無音：音声の代わりに表示時間を時間割に使う（再生画面の無音リハーサルと同じ）。
   const audio = silent ? Object.fromEntries(lecture.slides.map(slide => [slide.id, { ready: true, duration: slide.plannedSeconds }])) : await audioManifest(name, lecture, await loadTtsConfig());
   const missing = lecture.slides.filter(slide => !audio[slide.id].ready).map(slide => slide.id);
@@ -136,6 +138,7 @@ export async function renderLecture(name, { tail = 2, keep = false, silent = fal
     if (signal?.aborted) { server.close(); stopIfAborted(); }
     await cdp.send('Page.navigate', { url: `http://127.0.0.1:${server.address().port}/?lecture=${encodeURIComponent(name)}&record=1` }, sessionId);
     await until(() => cdp.evaluate('!!window.slideStudio?.player'), 'プレイヤーを読み込めません');
+    if (await cdp.evaluate('slideStudio.payload.revision') !== revision) throw new Error('撮影を始める前に講義が更新されました。動画の書き出しをやり直してください。');
     await cdp.evaluate("document.fonts.ready.then(() => { const style = document.createElement('style'); style.textContent = '.reveal{transition:none!important}'; document.head.append(style); slideStudio.frames = true; return true; })");
     if (silent) await cdp.evaluate('slideStudio.player.preview = true');
     const stage = await cdp.evaluate('JSON.stringify(document.getElementById("stage").getBoundingClientRect())').then(JSON.parse);
@@ -201,7 +204,7 @@ export async function renderLecture(name, { tail = 2, keep = false, silent = fal
   if (silent) await run(ffmpeg, ['-y', '-loglevel', 'error', '-i', video, '-f', 'lavfi', '-t', seconds.toFixed(4), '-i', 'anullsrc=r=48000:cl=stereo', '-map', '0:v', '-map', '1:a', '-c:v', 'copy', '-c:a', 'aac', '-b:a', '128k', '-shortest', '-movflags', '+faststart', partial], { signal });
   else await run(ffmpeg, ['-y', '-loglevel', 'error', '-i', video, ...wavs, '-filter_complex', audioFilters.join(';'), '-map', '0:v', '-map', '[a]', '-c:v', 'copy', '-c:a', 'aac', '-b:a', '192k', '-ac', '2', '-movflags', '+faststart', partial], { signal });
   stopIfAborted();
-  await rename(partial, output);
+  await saveVideoTimeline(partial, output, videoPublicationTimeline(lecture, plan, FPS, silent));
   if (!keep) await rm(work, { recursive: true, force: true });
   return { output, seconds, silent, slides: plan.length, screens: plan.reduce((sum, item) => sum + (item.shots ?? item.states).length, 0) };
   } catch (error) {

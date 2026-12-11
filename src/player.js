@@ -219,6 +219,7 @@ async function loadLecture(name) {
     const result = await response.json();
     if (operation !== loadingLecture) return;
     payload = result;
+    $('export-description').disabled = false;
     selectedLecture = name;
     lectureRev++;
     const url = new URL(location.href);
@@ -498,6 +499,9 @@ async function startExport(silent) {
 }
 $('export').addEventListener('click', () => startExport(false));
 $('export-silent').addEventListener('click', () => startExport(true));
+$('export-description').addEventListener('click', () => {
+  if (selectedLecture && payload) window.open(`/editor?lecture=${encodeURIComponent(selectedLecture)}&publication=1`, '_blank', 'noopener');
+});
 // 書き出しの中止：サーバーが ffmpeg・撮影を止め、作業中のファイルを片付ける。止まるまで状態を追い続ける。
 $('cancel-export').addEventListener('click', async () => {
   const name = selectedLecture, id = exportJob?.id;

@@ -9,6 +9,7 @@ import { ROOT } from './project.mjs';
 import { writeZip } from './write-zip.mjs';
 import { readZip } from './zip.mjs';
 import { validateLecture } from '../../src/core.js';
+import { validateReviews, reviewSummary } from '../../src/reviews.js';
 import { validateDesign } from '../../src/design-theme.js';
 import { readHtmlDeck } from './html-decks.mjs';
 import { createDesignStore } from './design-store.mjs';
@@ -27,7 +28,7 @@ const exists = async path => { try { await stat(path); return true; } catch (err
 // 講義フォルダーのうち、共有する（＝取り込みで受け付ける）ファイル。作者用の作業ファイル（backups/・組み立てスクリプト・画像の依頼書・Orcaの状態）は入れない。
 // 画像は配信できる png/jpg/webp だけ（SVGは配信もしないので受け付けない）。HTML単体の講義の slides.html は隔離CSPで表示される。
 export function sharedLecturePath(path, type) {
-  if (type === 'json' && ['lecture.json', 'theme.css', 'DESCRIPTION.md'].includes(path)) return true;
+  if (type === 'json' && ['lecture.json', 'theme.css', 'DESCRIPTION.md', 'reviews.json'].includes(path)) return true;
   if (type === 'html' && ['html-deck.json', 'slides.html', 'DESCRIPTION.md'].includes(path)) return true;
   if (type !== 'json') return false;
   if (/^images\/ORCA_TASK/i.test(path)) return false;
@@ -226,6 +227,12 @@ export function createShareStore({ root = ROOT, now = () => new Date(), createId
         try { lecture = JSON.parse(files.get('lecture/lecture.json').toString('utf8').replace(/^﻿/, '')); } catch { fail(422, 'lecture.json を読めません。'); }
         const errors = validateLecture(lecture);
         if (errors.length) fail(422, `講義の形式に問題があります（SAKUSURAの版が違う可能性があります）：${errors.slice(0, 3).join(' / ')}`);
+        if (files.has('lecture/reviews.json')) {
+          let reviews;
+          try { reviews = JSON.parse(files.get('lecture/reviews.json').toString('utf8').replace(/^﻿/, '')); } catch { fail(422, 'reviews.json を読めません。'); }
+          const reviewErrors = validateReviews(reviews);
+          if (reviewErrors.length) fail(422, `添削データの形式に問題があります：${reviewErrors.slice(0, 3).join(' / ')}`);
+        }
       } else if (!files.has('lecture/html-deck.json') || !files.has('lecture/slides.html')) fail(422, 'HTMLスライドのファイルが足りません。');
     }
     const designs = [];
@@ -260,10 +267,16 @@ export function createShareStore({ root = ROOT, now = () => new Date(), createId
 
   // 取り込む前の確認。何も書かずに、衝突（同じ共有IDの講義が手元にあるか）と注意点を返す。
   const inspect = buffer => summarize(openPackage(buffer));
-  async function summarize({ manifest, designs }) {
+  async function summarize({ manifest, files, designs }) {
     const warnings = [], local = await appVersion();
     if (manifest.sakusuraVersion && local && compareVersion(manifest.sakusuraVersion, local) > 0) warnings.push(`送り主のSAKUSURA（${manifest.sakusuraVersion}）の方が新しい版です。一部の表示が再現されない場合は、SAKUSURAを更新してください。`);
     const summary = { kind: manifest.kind, id: manifest.id, revision: manifest.revision, author: manifest.author, title: manifest.title, exportedAt: manifest.exportedAt, sakusuraVersion: manifest.sakusuraVersion ?? null, originId: manifest.originId ?? null, warnings, designs: [] };
+    if (files?.has('lecture/reviews.json')) {
+      try {
+        const parsedReviews = JSON.parse(files.get('lecture/reviews.json').toString('utf8').replace(/^﻿/, ''));
+        summary.reviews = reviewSummary(parsedReviews);
+      } catch { /* openPackage で検証済み */ }
+    }
     for (const record of designs) {
       let state = 'new';
       try { const current = await designStore.get(record.id, { includeTrash: true }); state = JSON.stringify(current.design) === JSON.stringify(record.design) ? 'same' : 'different'; }

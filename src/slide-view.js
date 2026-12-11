@@ -8,7 +8,8 @@ import { decorateSss61 } from './extension-stubs.js';
 import { emphasisParts, plainText, categoryOf, COLOR_KEYS, applyThemeCss, appearanceOf, isDense } from './core.js';
 import { applyPlacement, fitImage } from './placement.js';
 import { canvasLayerOrder, TEMPLATE_LAYER } from './editor-elements.js';
-import { applyContentFormatting, applyElementFormat } from './formatting.js';
+import { applyContentFormatting, applyElementFormat, formatHeaderText } from './formatting.js';
+import { renderTextRanges } from './text-ranges.js';
 import { LINE_BOX, SHAPE_KINDS } from './shapes.js';
 import { hasMotion, CYCLE } from './motion.js';
 import { iconElement, ICON_LAYOUTS } from './icons.js';
@@ -103,6 +104,7 @@ export function renderSlide(stage, lecture, index, images = {}, categoryOverride
   const appearance = appearanceOf(lecture, slide);
   const visualLecture = { ...lecture, category: appearance.category };
   applyThemeCss(stage, appearance.css);
+  if (lecture.style) stage.dataset.style = lecture.style; else delete stage.dataset.style;
   if (slide.characters?.left) stage.dataset.charLeft = slide.characters.left;
   else delete stage.dataset.charLeft;
   if (slide.characters?.right) stage.dataset.charRight = slide.characters.right;
@@ -147,8 +149,10 @@ export function renderSlide(stage, lecture, index, images = {}, categoryOverride
     $('slide-number').textContent = String(index + 1).padStart(2, '0');
     $('lecture-title').textContent = plainText(lecture.slides[0].title);
     $('brand').textContent = lecture.brand || 'SAKUSURA';
+    formatHeaderText($('eyebrow'), 'eyebrow', slide);
+    formatHeaderText($('brand'), 'brand', slide);
     applyContentFormatting(content, slide);
-    applyPlacement(stage, slide);renderShapes(stage, slide);return;
+    applyPlacement(stage, slide);renderShapes(stage, slide);renderTextRanges(stage, slide);return;
   }
   if (slide.layout === 'title' && category) {
     const tag = document.createElement('div'); tag.className = 'category-tag'; tag.textContent = category.name;
@@ -156,6 +160,7 @@ export function renderSlide(stage, lecture, index, images = {}, categoryOverride
   }
   if (slide.layout === 'title' && p.lecture.number !== undefined) {
     const number = document.createElement('div'); number.className = 'deck-number'; number.textContent = `#${String(p.lecture.number).padStart(2, '0')}`;
+    number.dataset.formatElement = 'deck-number';
     content.append(number);
   }
   const heading = document.createElement('h1'); heading.dataset.element = 'title';
@@ -174,7 +179,11 @@ export function renderSlide(stage, lecture, index, images = {}, categoryOverride
     const first = slide.blocks.some(item => item.image) ? 'minmax(460px, 1.3fr)' : 'minmax(220px, .8fr)';
     blocks.style.setProperty('--table-grid', `${first} repeat(${slide.columns.length - 1}, 1fr)`);
     const head = document.createElement('div'); head.className = 'table-head';
-    for (const column of slide.columns) head.append(rich('div', 'table-column', column));
+    for (const [index, column] of slide.columns.entries()) {
+      const text = rich('div', 'table-column', column);
+      text.dataset.formatElement = `column:${index}`;
+      head.append(text);
+    }
     blocks.append(head);
   }
   for (const [index, item] of slide.blocks.entries()) {
@@ -269,7 +278,11 @@ export function renderSlide(stage, lecture, index, images = {}, categoryOverride
       element.style.top = `calc(50% + ${(CYCLE.ry * Math.sin(angle)).toFixed(1)}px)`;
     });
     blocks.prepend(svg, div('cycle-packet'));
-    if (slide.center) blocks.append(rich('div', 'cycle-center', slide.center));
+    if (slide.center) {
+      const center = rich('div', 'cycle-center', slide.center);
+      center.dataset.formatElement = 'center';
+      blocks.append(center);
+    }
   }
   if (slide.layout === 'stack') {
     // 層の図：row の大きい順（上の層から）に横一列へまとめる。
@@ -295,7 +308,10 @@ export function renderSlide(stage, lecture, index, images = {}, categoryOverride
       if (entry?.ready) { const img = document.createElement('img'); img.src = entry.url; img.alt = person.image.alt; picture.append(img); }
       else if (person.image) { const pending = document.createElement('div'); pending.className = 'image-pending'; pending.textContent = '生成待ち'; picture.append(pending); }
       const body = document.createElement('div'); body.className = 'person-body';
-      body.append(rich('div', 'person-name', person.name), rich('div', 'block-text', person.text));
+      const name = rich('div', 'person-name', person.name), introduction = rich('div', 'block-text', person.text);
+      name.dataset.formatElement = `person:${person.id}.name`;
+      introduction.dataset.formatElement = `person:${person.id}.text`;
+      body.append(name, introduction);
       row.append(picture, body);
       people.append(row);
     }
@@ -344,6 +360,8 @@ export function renderSlide(stage, lecture, index, images = {}, categoryOverride
   // 左下は1枚目（サムネイル）の表題。
   $('lecture-title').textContent = plainText(p.lecture.slides[0].title);
   $('brand').textContent = p.lecture.brand || 'SAKUSURA';
+  formatHeaderText($('eyebrow'), 'eyebrow', slide);
+  formatHeaderText($('brand'), 'brand', slide);
   applyPlacement(stage, slide);
   decorateComposition(content, slide);
   decorateEcgVector(content, slide);
@@ -401,6 +419,7 @@ export function renderSlide(stage, lecture, index, images = {}, categoryOverride
   if (presentationMotion) decoratePresentation(content, slide);
   applyContentFormatting(content, slide);
   renderShapes(stage, slide);
+  renderTextRanges(stage, slide);
 }
 
 // 編集画面で足した図形・文字。スライド全体（1920×1080）に重ねた層に、絶対座標で置く。

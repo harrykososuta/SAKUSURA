@@ -56,6 +56,9 @@ export function duplicateCanvasElements(slide, keys, dx, dy) {
     }
     if (cues.has(id)) slide.cues.push({ ...cues.get(id), target: nextId });
     if (slide.formatting?.[key]) slide.formatting[nextKey] = structuredClone(slide.formatting[key]);
+    for (const [path, entry] of Object.entries(slide.textRanges ?? {})) {
+      if (path.startsWith(`${key}.`)) slide.textRanges[`${nextKey}${path.slice(key.length)}`] = structuredClone(entry);
+    }
     copies.push([key, nextKey]);
   }
   slide.cues.sort((a, b) => a.at - b.at);
@@ -125,6 +128,14 @@ export function withoutSlideElement(slide, key) {
     delete copy.formatting[key];
     for (const id of removed) delete copy.formatting[`block:${id}`];
     if (!Object.keys(copy.formatting).length) delete copy.formatting;
+  }
+  if (copy.textRanges) {
+    for (const path of Object.keys(copy.textRanges)) {
+      const owner = path.split('.')[0];
+      if (owner === key || (key === 'note' && path === 'slide.note')
+        || (owner.startsWith('block:') && removed.has(owner.slice(6)))) delete copy.textRanges[path];
+    }
+    if (!Object.keys(copy.textRanges).length) delete copy.textRanges;
   }
   if (copy.elementOrder) {
     const keys = new Set(canvasLayerKeys(copy));

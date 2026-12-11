@@ -71,6 +71,7 @@ import { hasLpv, lpvPlan, applyLpv } from './extension-stubs.js';
 import { hasCpap, hasCpapWaveform, cpapPlan, applyCpap } from './extension-stubs.js';
 import { hasAsv, hasAsvWaveform, asvPlan, applyAsv } from './extension-stubs.js';
 import {hasDocumentGroups,documentGroupPlan,applyDocumentGroups} from './document-layout.js';
+import { isPopStyle, popState } from './extension-stubs.js';
 
 const FADE = 0.25; // CSSの .reveal と同じ長さ
 const LINK = 0.6; // 矢印が伸びる時間
@@ -250,7 +251,9 @@ export function applyMotion(stage, lecture, slide, time, duration, { frames = fa
   const blockOf = id => content.querySelector(`[data-block="${CSS.escape(id)}"]`);
   if (frames) {
     const at = new Map(slide.cues.map(cue => [cue.target, cue.at]));
+    const pop = isPopStyle(lecture);
     for (const element of stage.querySelectorAll('[data-block]')) {
+      if (pop) { const state = popState(time - at.get(element.dataset.block)); element.style.opacity = state.opacity.toFixed(3); element.style.transform = `scale(${state.scale.toFixed(4)})`; continue; }
       const p = Math.min(1, Math.max(0, (time - at.get(element.dataset.block)) / FADE));
       element.style.opacity = String(p);
       element.style.transform = `translateY(${(12 * (1 - easeOut(p))).toFixed(2)}px)`;

@@ -10,8 +10,11 @@ import { ffmpegExecutable } from './lib/ffmpeg.mjs';
 import { audioManifest } from './lib/cache.mjs';
 import { imageManifest } from './lib/images.mjs';
 import { readEditableLecture, saveEditableLecture, readEditorBody } from './lib/editor-store.mjs';
+import { readLectureReviews, saveLectureReviews } from './lib/review-store.mjs';
 import { createTtsJobs } from './lib/tts-jobs.mjs';
 import { createRenderJobs } from './lib/render-jobs.mjs';
+import { finishCheck } from './lib/finish-check.mjs';
+import { exportVideoDescription, listPublicationVideos } from './lib/publication.mjs';
 import { captureThumbnail, thumbnailFileOf } from './lib/thumbnail.mjs';
 import { exportPdf, pdfFileOf } from './lib/pdf.mjs';
 import { spawn } from 'node:child_process';
@@ -90,6 +93,7 @@ const PUBLIC_FILES = new Map([
   ['/src/editor.css', ['src/editor.css', 'text/css; charset=utf-8']],
   ['/src/editor-elements.js', ['src/editor-elements.js', 'text/javascript; charset=utf-8']],
   ['/src/formatting.js', ['src/formatting.js', 'text/javascript; charset=utf-8']],
+  ['/src/text-ranges.js', ['src/text-ranges.js', 'text/javascript; charset=utf-8']],
   ['/src/slide-view.js', ['src/slide-view.js', 'text/javascript; charset=utf-8']],
   ['/src/placement.js', ['src/placement.js', 'text/javascript; charset=utf-8']],
   ['/src/shapes.js', ['src/shapes.js', 'text/javascript; charset=utf-8']],
@@ -125,6 +129,7 @@ const openExports = () => {
 export async function createStudioServer({ port = 4173, checkFfmpeg = false, ttsJobs = createTtsJobs(), renderJobs = createRenderJobs(), openFolder = openExports, libraryStore = createLibraryStore(), reportStore = createHtmlReportStore(), thumbnail = captureThumbnail, deckPdf = exportPdf, lectureWatch = createLectureWatch(), designStore = createDesignStore(), pdfStore = createDesignPdfStore(), pdfDesignStore = designStore.pdfDesignStore ?? createPdfDesignStore({ pdfStore }), designImportStore = createDesignImportStore({ directory: join(designStore.directory ?? join(ROOT, 'designs'), 'imports'), designStore, pdfStore, pdfDesignStore }), categoryDesignStore = createCategoryDesignStore({ directory: designStore.directory ?? join(ROOT, 'designs'), designStore }), getHomeSnapshot = homeSnapshot, getTtsUsage = ttsUsage, homeMarksFile = HOME_MARKS_FILE, codeStamp = serverCodeStamp, restartable = process.env.SAKUSURA_SUPERVISED === '1', exit = code => process.exit(code), shareStore, designAssetsDir = join(ROOT, 'designs', 'assets') } = {}) {
   let capturing = false; // サムネイルの撮影はブラウザを起動するので同時に1つだけ。
   let printing = false; // PDFの作成も同じくブラウザを起動するので同時に1つだけ。
+  let checking = false;
   const config = await loadTtsConfig();
   const startedVersion = await codeVersion();
   // このサーバーが読み込んだプログラム（tools/server.mjs から import でたどれるファイル）の目印。画面が再起動の要否を確かめる。
@@ -190,6 +195,35 @@ export async function createStudioServer({ port = 4173, checkFfmpeg = false, tts
         response.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8', 'Content-Length': data.length, 'Content-Security-Policy': document ? HTML_DECK_CSP : "default-src 'none'; style-src 'unsafe-inline'; frame-src 'self'; img-src data:; base-uri 'none'; frame-ancestors 'self'", 'Referrer-Policy': 'no-referrer' });
         response.end(request.method === 'HEAD' ? undefined : data); return;
       }
+      if (url.pathname === '/api/lecture/finish-check') {
+        if (request.method !== 'POST') { json({ error: '対応していない操作です。' }, 405); return; }
+        if (!fromStudio(request)) { json({ error: 'スタジオの編集画面から実行してください。' }, 403); return; }
+        const name = url.searchParams.get('name');
+        await assertActiveLecture(name);
+        const { revision, silent } = await readEditorBody(request) ?? {};
+        if (typeof revision !== 'string' || typeof silent !== 'boolean') { json({ error: '講義の版と確認方法を指定してください。' }, 400); return; }
+        if (checking) { json({ error: '仕上げチェックを実行中です。少し待ってから再実行してください。' }, 409); return; }
+        checking = true;
+        try {
+          const snapshot = await readEditableLecture(name);
+          const changed = () => json({ error: '講義が別の画面で更新されました。再読み込みしてからチェックしてください。' }, 409);
+          if (snapshot.revision !== revision) { changed(); return; }
+          const result = await finishCheck(name, { ...snapshot, silent, base: `http://127.0.0.1:${server.address().port}` });
+          if ((await readEditableLecture(name)).revision !== revision) { changed(); return; }
+          json(result);
+        } finally { checking = false; }
+        return;
+      }
+      if (url.pathname === '/api/lecture/publication') {
+        if (!['GET', 'POST'].includes(request.method)) { json({ error: '対応していない操作です。' }, 405); return; }
+        if (request.method === 'POST' && !fromStudio(request)) { json({ error: 'スタジオの編集画面から保存してください。' }, 403); return; }
+        const name = url.searchParams.get('name');
+        await assertActiveLecture(name);
+        const { lecture } = await readEditableLecture(name);
+        if (request.method === 'GET') json({ videos: await listPublicationVideos(name, lecture) });
+        else json(await exportVideoDescription(name, lecture, await readEditorBody(request)));
+        return;
+      }
       if (url.pathname === '/api/lecture/history') {
         if (!localRequest(request) || (request.headers.origin && request.headers.origin !== `http://${request.headers.host}`)) { json({ error: 'スタジオの編集画面から開いてください。' }, 403); return; }
         if (request.method !== 'GET') { json({ error: '対応していない操作です。' }, 405); return; }
@@ -206,6 +240,27 @@ export async function createStudioServer({ port = 4173, checkFfmpeg = false, tts
         if (!fromStudio(request, 'application/octet-stream')) { json({ error: 'スタジオの編集画面から画像を追加してください。' }, 403); return; }
         const name = url.searchParams.get('name'); await assertActiveLecture(name);
         json(await saveImageUpload(name, await readImageUpload(request)), 201); return;
+      }
+      if (url.pathname === '/api/lecture/reviews') {
+        if (!localRequest(request)) { json({ error: 'スタジオの編集画面から開いてください。' }, 403); return; }
+        const name = url.searchParams.get('name');
+        if (!name) { json({ error: '講義名（name）を指定してください。' }, 400); return; }
+        await assertActiveLecture(name);
+        if (request.method === 'GET') {
+          json(await readLectureReviews(name));
+          return;
+        }
+        if (request.method === 'PUT') {
+          if (!fromStudio(request)) { json({ error: 'スタジオの編集画面から添削を保存してください。' }, 403); return; }
+          let body;
+          try { body = await readEditorBody(request); }
+          catch (error) { json({ error: '添削データの形式・サイズを確認してください。' }, error.message === 'BODY_TOO_LARGE' ? 413 : 400); return; }
+          if (!body?.reviews || typeof body.revision !== 'string') { json({ error: '添削データと版の情報が必要です。' }, 400); return; }
+          const result = await saveLectureReviews(name, body.reviews, body.revision);
+          json(result, result.status);
+          return;
+        }
+        json({ error: '対応していない操作です。' }, 405); return;
       }
       if (url.pathname === '/api/category-designs') {
         if (!localRequest(request)) { json({ error: 'このPCのデザイン画面から操作してください。' }, 403); return; }

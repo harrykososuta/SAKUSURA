@@ -85,6 +85,26 @@ test('フォルダーを子孫ごと移動し、自己の内側・同名・カ�
   await assert.rejects(store.change({revision:view.revision,op:'move',folders:[child],lectures:[],folderId:null,category:'cat-a'}),/同名/);
 }));
 
+test('直前のフォルダーと講義の移動を一括で戻し、別の分類変更があれば復元を拒否する', () => fixture(async ({ store }) => {
+  const initial = await store.snapshot();
+  const parent = await store.change({ revision: initial.revision, op: 'create', name: '親', category: 'cat-a' });
+  const child = await store.change({ revision: parent.revision, op: 'create', name: '子', category: 'cat-a', parentId: parent.createdId });
+  const before = await store.change({ revision: child.revision, op: 'assign', lectures: ['va-test'], folderId: child.createdId });
+  const move = { op: 'move', folders: [child.createdId], lectures: ['va-test'], category: 'cat-a', folderId: null };
+  const after = await store.change({ ...move, revision: before.revision });
+  assert.equal(after.lectures[0].folderId, null);
+  assert.equal(after.folders.find(folder => folder.id === child.createdId).parentId, null);
+  const undo = { op: 'undo-move', token: after.undoMoveToken };
+  const restored = await store.change({ ...undo, revision: after.revision });
+  assert.deepEqual(restored.folders, before.folders);
+  assert.deepEqual(restored.lectures, before.lectures);
+  await assert.rejects(store.change({ ...undo, revision: restored.revision }), { status: 409 });
+  const movedAgain = await store.change({ ...move, revision: restored.revision });
+  const renamed = await store.change({ revision: movedAgain.revision, op: 'rename', id: parent.createdId, name: '別の親' });
+  await assert.rejects(store.change({ op: 'undo-move', token: movedAgain.undoMoveToken, revision: renamed.revision }), { status: 409 });
+  assert.equal((await store.snapshot()).revision, renamed.revision);
+}));
+
 test('講義とフォルダーをまとめてごみ箱へ移し、入れ子・分類先も復元する',()=>fixture(async({store,root})=>{
   let view=await store.snapshot();
   view=await store.change({revision:view.revision,op:'create',name:'解剖',category:'cat-a'});const parent=view.createdId;
